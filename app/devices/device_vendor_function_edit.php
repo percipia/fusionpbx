@@ -89,7 +89,7 @@
 
 		//redirect the user
 			message::add($text['message-delete'] ?? '');
-			header("Location: device_vendor_function_edit.php?id=".escape($device_vendor_function_uuid) ."&device_vendor_uuid=".escape($device_vendor_uuid));
+			header("Location: device_vendor_function_edit.php?id=".urlencode($device_vendor_function_uuid) ."&device_vendor_uuid=".urlencode($device_vendor_uuid));
 			exit;
 	}
 
@@ -185,7 +185,7 @@
 
 				//redirect the user
 					$_SESSION["message"] = $text['message-'.$action];
-					header("Location: device_vendor_function_edit.php?id=".escape($device_vendor_function_uuid) ."&device_vendor_uuid=".escape($device_vendor_uuid));
+					header("Location: device_vendor_function_edit.php?id=".urlencode($device_vendor_function_uuid) ."&device_vendor_uuid=".urlencode($device_vendor_uuid));
 					exit;
 			}
 	}
@@ -342,7 +342,7 @@
 				echo "	</td>\n";
 				if (permission_exists('device_vendor_function_group_delete')) {
 					echo "	<td class='list_control_icons' style='width: 25px;'>";
-					echo button::create(['type'=>'button','icon'=>'fas fa-minus','id'=>'btn_delete','class'=>'default list_control_icon','name'=>'btn_delete','onclick'=>"modal_open('modal-delete-group-$x','btn_delete');"]);
+					echo button::create(['type'=>'button','title'=>$text['button-delete'],'icon'=>'fas fa-minus','id'=>'btn_delete','class'=>'default list_control_icon','name'=>'btn_delete','onclick'=>"modal_open('modal-delete-group-$x','btn_delete');"]);
 					echo modal::create(['id'=>'modal-delete-group-'.$x,'type'=>'delete','actions'=>button::create(['type'=>'button','label'=>$text['button-continue'],'icon'=>'check','id'=>'btn_delete','style'=>'float: right; margin-left: 15px;','collapse'=>'never','onclick'=>"modal_close(); list_action_set('delete'); document.getElementById('device_vendor_function_group_uuid').value = '".escape($field['device_vendor_function_group_uuid'])."'; list_form_submit('frm');"])]);
 					echo "	</td>";
 				}

@@ -42,16 +42,17 @@
 //define the variables
 	$action = '';
 	$search = '';
+	$vars = [];
 
 //get posted data
-	if (!empty($_POST['vars'])) {
-		$action = $_POST['action'] ?? '';
-		$search = $_POST['search'] ?? '';
-		$vars = $_POST['vars'] ?? '';
+	if (is_array($_POST['vars'] ?? null)) {
+		$action = is_string($_POST['action'] ?? null) ? $_POST['action'] : '';
+		$search = is_string($_POST['search'] ?? null) ? $_POST['search'] : '';
+		$vars = $_POST['vars'];
 	}
 
 //process the http post data by action
-	if (!empty($action)) {
+	if ($action != '' && is_array($vars) && @sizeof($vars) != 0) {
 		switch ($action) {
 			case 'copy':
 				if (permission_exists('var_add')) {
@@ -86,7 +87,7 @@
 
 //get the count
 	$sql = "select count(var_uuid) from v_vars ";
-	if (!empty($_GET["search"])) {
+	if (is_string($_GET["search"] ?? null) && !empty($_GET["search"])) {
 		$search = strtolower($_GET["search"]);
 		$sql .= "where (";
 		$sql .= "	lower(var_category) like :search ";
@@ -104,9 +105,9 @@
 	$rows_per_page = $settings->get('domain', 'paging', 50);
 	$param = $search ? "&search=".$search : null;
 	$param = $order_by ? "&order_by=".$order_by."&order=".$order : null;
-	$page = empty($_GET['page']) ? $page = 0 : $page = $_GET['page'];
-	list($paging_controls, $rows_per_page) = paging($num_rows, $param, $rows_per_page);
-	list($paging_controls_mini, $rows_per_page) = paging($num_rows, $param, $rows_per_page, true);
+	$page = is_numeric($_GET['page'] ?? '') ? $_GET['page'] : 0;
+	[$paging_controls, $rows_per_page] = paging($num_rows, $param, $rows_per_page);
+	[$paging_controls_mini, $rows_per_page] = paging($num_rows, $param, $rows_per_page, true);
 	$offset = $rows_per_page * $page;
 
 //get the list
@@ -119,7 +120,7 @@
 	$sql .= "cast(var_enabled as text), \n";
 	$sql .= "var_description \n";
 	$sql .= "from v_vars ";
-	if (!empty($_GET["search"])) {
+	if (is_string($_GET["search"] ?? null) && !empty($_GET["search"])) {
 		$search = strtolower($_GET["search"]);
 		$sql .= "where (";
 		$sql .= "	lower(var_category) like :search ";
@@ -191,30 +192,7 @@
 
 	echo "<div class='card'>\n";
 	echo "<table class='list'>\n";
-	function write_header($modifier) {
-		global $text, $order_by, $order, $vars, $list_row_edit_button;
-		$modifier = str_replace('/', '', $modifier);
-		$modifier = str_replace('  ', ' ', $modifier);
-		$modifier = str_replace(' ', '_', $modifier);
-		$modifier = str_replace(':', '', $modifier);
-		$modifier = strtolower(trim($modifier));
-		echo "\n";
-		echo "<tr class='list-header'>\n";
-		if (permission_exists('var_edit') || permission_exists('var_delete')) {
-			echo "	<th class='checkbox'>\n";
-			echo "		<input type='checkbox' id='checkbox_all_".$modifier."' name='checkbox_all' onclick=\"list_all_toggle('".$modifier."'); checkbox_on_change(this);\" ".(!empty($vars) ?: "style='visibility: hidden;'").">\n";
-			echo "	</th>\n";
-		}
-		echo th_order_by('var_name', $text['label-name'], $order_by, $order, null, "class='pct-30'");
-		echo th_order_by('var_value', $text['label-value'], $order_by, $order, null, "class='pct-40'");
-		echo th_order_by('var_hostname', $text['label-hostname'], $order_by, $order, null, "class='hide-sm-dn'");
-		echo th_order_by('var_enabled', $text['label-enabled'], $order_by, $order, null, "class='center'");
-		echo "<th class='hide-sm-dn'>".$text['label-description']."</th>\n";
-		if (permission_exists('var_edit') && $list_row_edit_button) {
-			echo "<td class='action-button'>&nbsp;</td>\n";
-		}
-		echo "</tr>\n";
-	}
+
 	if (!empty($vars)) {
 		$previous_category = '';
 		foreach ($vars as $x => $row) {
@@ -222,10 +200,27 @@
 			if ($previous_category != $row["var_category"]) {
 				echo "<tr>\n";
 				echo "<td colspan='7' class='no-link'>\n";
-				echo ($previous_category != '' ? '<br />' : null)."<b>".$row["var_category"]."</b>";
+				echo ($previous_category != '' ? '<br />' : null)."<b>".escape($row["var_category"])."</b>";
 				echo "</td>\n";
 				echo "</tr>\n";
-				write_header($row["var_category"]);
+				//md5 keeps the id safe for any language and matches how categories are grouped
+				$modifier = md5($row["var_category"]);
+				echo "\n";
+				echo "<tr class='list-header'>\n";
+				if (permission_exists('var_edit') || permission_exists('var_delete')) {
+					echo "	<th class='checkbox'>\n";
+					echo "		<input type='checkbox' id='checkbox_all_".$modifier."' name='checkbox_all' onclick=\"list_all_toggle('".$modifier."'); checkbox_on_change(this);\" ".(!empty($vars) ?: "style='visibility: hidden;'").">\n";
+					echo "	</th>\n";
+				}
+				echo th_order_by('var_name', $text['label-name'], $order_by, $order, null, "class='pct-30'");
+				echo th_order_by('var_value', $text['label-value'], $order_by, $order, null, "class='pct-40'");
+				echo th_order_by('var_hostname', $text['label-hostname'], $order_by, $order, null, "class='hide-sm-dn'");
+				echo th_order_by('var_enabled', $text['label-enabled'], $order_by, $order, null, "class='center'");
+				echo "<th class='hide-sm-dn'>".$text['label-description']."</th>\n";
+				if (permission_exists('var_edit') && $list_row_edit_button) {
+					echo "<td class='action-button'>&nbsp;</td>\n";
+				}
+				echo "</tr>\n";
 			}
 
 			$list_row_url = '';
@@ -234,11 +229,7 @@
 			}
 			echo "<tr class='list-row' href='".$list_row_url."'>\n";
 			if (permission_exists('var_add') || permission_exists('var_edit') || permission_exists('var_delete')) {
-				$modifier = strtolower(trim($row["var_category"]));
-				$modifier = str_replace('/', '', $modifier);
-				$modifier = str_replace('  ', ' ', $modifier);
-				$modifier = str_replace(' ', '_', $modifier);
-				$modifier = str_replace(':', '', $modifier);
+				$modifier = md5($row["var_category"]);
 				echo "	<td class='checkbox'>\n";
 				echo "		<input type='checkbox' name='vars[$x][checked]' id='checkbox_".$x."' class='checkbox_".$modifier."' value='true' onclick=\"checkbox_on_change(this); if (!this.checked) { document.getElementById('checkbox_all_".$modifier."').checked = false; }\">\n";
 				echo "		<input type='hidden' name='vars[$x][uuid]' value='".escape($row['var_uuid'])."' />\n";
@@ -252,8 +243,8 @@
 				echo escape($row['var_name']);
 			}
 			echo "	</td>\n";
-			echo "	<td class='overflow'>".$row['var_value']."</td>\n";
-			echo "	<td class='hide-sm-dn'>".$row['var_hostname']."&nbsp;</td>\n";
+			echo "	<td class='overflow'>".escape($row['var_value'])."</td>\n";
+			echo "	<td class='hide-sm-dn'>".escape($row['var_hostname'])."&nbsp;</td>\n";
 			if (permission_exists('var_edit')) {
 				echo "	<td class='no-link center'>\n";
 				echo button::create(['type'=>'submit','class'=>'link','label'=>$text['label-'.$row['var_enabled']],'title'=>$text['button-toggle'],'onclick'=>"list_self_check('checkbox_".$x."'); list_action_set('toggle'); list_form_submit('form_list')"]);

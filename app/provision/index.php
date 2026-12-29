@@ -24,6 +24,9 @@
 	Luis Daniel Lucio Quiroz <dlucio@okay.com.mx>
 */
 
+// Disable the PHP SESSION
+	$no_session = true;
+
 //includes files
 	require_once dirname(__DIR__, 2) . "/resources/require.php";
 	require_once "resources/functions/device_by.php";
@@ -65,6 +68,22 @@
 	//if (!empty($_REQUEST['template'])) {
 	//	$device_template = $_REQUEST['template'];
 	//}
+
+//when the single entry point is used, the mac, file, and ext can be extracted from the request path.
+	$device_address = $device_address ?? '';
+	$file = $file ?? '';
+	$ext = $ext ?? '';
+	$provision_path = rawurldecode(parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) ?: '');
+	if ($provision_path !== '') {
+		$resolved = provision::resolve_from_path($provision_path, [
+			'address' => $device_address,
+			'file'    => $file,
+			'ext'     => $ext,
+		]);
+		$device_address = $resolved['address'];
+		$file = $resolved['file'];
+		$ext = $resolved['ext'];
+	}
 
 //get the device address for Cisco 79xx in the URL as &name=SEP000000000000
 	if (empty($device_address)) {
@@ -201,7 +220,7 @@
 	$sql .= "and d.domain_uuid = n.domain_uuid ";
 	$parameters['device_address'] = $device_address;
 	if ($domain_filter) {
-		$sql .= "and n.domain_name = :domain_name";
+		$sql .= "and lower(n.domain_name) = lower(:domain_name)";
 		$parameters['domain_name'] = $domain_name;
 	}
 	$row = $database->select($sql, $parameters, 'row');
@@ -219,12 +238,16 @@
 
 //get the domain_name and domain_uuid
 	if (empty($domain_uuid)) {
-		//get the domain_uuid
-		$sql = "select domain_uuid from v_domains ";
+		//get the domain_uuid and the canonical domain name
+		$sql = "select domain_uuid, domain_name from v_domains ";
 		$sql .= "where lower(domain_name) = lower(:domain_name) ";
 		$parameters['domain_name'] = $domain_name;
-		$domain_uuid = $database->select($sql, $parameters, 'column');
-		unset($sql, $parameters);
+		$row = $database->select($sql, $parameters, 'row');
+		if (is_array($row) && sizeof($row) != 0) {
+			$domain_uuid = $row['domain_uuid'];
+			$domain_name = $row['domain_name'];
+		}
+		unset($sql, $parameters, $row);
 	}
 
 //send a request to a remote server to validate the MAC address and secret

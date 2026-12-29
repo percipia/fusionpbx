@@ -17,7 +17,7 @@
 
 	The Initial Developer of the Original Code is
 	Mark J Crane <markjcrane@fusionpbx.com>
-	Portions created by the Initial Developer are Copyright (C) 2018-2025
+	Portions created by the Initial Developer are Copyright (C) 2018-2026
 	the Initial Developer. All Rights Reserved.
 */
 
@@ -51,6 +51,32 @@
 	$relation_label = '';
 	$contact_attachments = [];
 
+// Set variables from http GET parameters
+	$page = is_numeric($_GET['page'] ?? '') ? $_GET['page'] : 0;
+	$order_by = preg_replace('#[^a-zA-Z0-9_\-]#', '', $_GET['order_by'] ?? '');
+	$order = ($_GET['order'] ?? '') === 'desc' ? 'desc' : 'asc';
+	$search = $_GET['search'] ?? '';
+	$show = $_GET['show'] ?? '';
+
+// Build the query string
+	$param = [];
+	if (!empty($page)) {
+		$param['page'] = $page;
+	}
+	if (!empty($_GET['order_by'])) {
+		$param['order_by'] = $order_by;
+	}
+	if (!empty($_GET['order'])) {
+		$param['order'] = $order;
+	}
+	if (!empty($search)) {
+		$param['search'] = $search;
+	}
+	if (!empty($show) && $show == 'all' && permission_exists('contact_all')) {
+		$param['show'] = $show;
+	}
+	$query_string = http_build_query($param);
+
 //set from session variables
 	$body_text_color = !empty($settings->get('theme', 'body_text_color')) ? $settings->get('theme', 'body_text_color') : 'false';
 
@@ -62,6 +88,21 @@
 	}
 	else {
 		$action = "add";
+	}
+
+//verify the contact belongs to the domain
+	if ($action == "update" && !permission_exists('contact_all')) {
+		$sql = "select contact_uuid from v_contacts ";
+		$sql .= "where (domain_uuid = :domain_uuid or domain_uuid is null) ";
+		$sql .= "and contact_uuid = :contact_uuid ";
+		$parameters['domain_uuid'] = $_SESSION['domain_uuid'];
+		$parameters['contact_uuid'] = $contact_uuid;
+		$row = $database->select($sql, $parameters, 'row');
+		if (empty($row)) {
+			echo "access denied";
+			exit;
+		}
+		unset($sql, $parameters, $row);
 	}
 
 //get http post variables and set them to php variables
@@ -110,12 +151,27 @@
 			$token = new token;
 			if (!$token->validate($_SERVER['PHP_SELF'])) {
 				message::add($text['message-invalid_token'],'negative');
-				header('Location: contacts.php');
+				header('Location: contacts.php'.($query_string ? '?'.$query_string : ''));
 				exit;
 			}
 
-		//process the http post data by submitted action
-			if (!empty($_POST['action'])) {
+		//determine if any rows are checked for deletion
+			$checked_rows = false;
+			foreach (array('contact_users', 'contact_groups', 'contact_phones', 'contact_addresses', 'contact_emails', 'contact_urls', 'contact_relations', 'contact_settings', 'contact_attachments', 'contact_times', 'contact_notes') as $section) {
+				if (!empty($_POST[$section]) && is_array($_POST[$section])) {
+					foreach ($_POST[$section] as $row) {
+						if (!empty($row['checked']) && $row['checked'] === 'true') {
+							$checked_rows = true;
+							break 2;
+						}
+					}
+				}
+			}
+			unset($section);
+
+			//process the http post data by submitted action
+			//or delete the checked rows when the save button is pressed
+			if (!empty($_POST['action']) || $checked_rows) {
 
 				//prepare the array(s)
 				$x = 0;
@@ -241,28 +297,38 @@
 
 				//send the array to the database class
 				if (!empty($array)) {
-					switch ($_POST['action']) {
-						case 'copy':
-							if (permission_exists('contact_add')) {
-								$database->copy($array);
-							}
-							break;
-						case 'delete':
-							if (permission_exists('contact_delete')) {
-								$database->delete($array);
-							}
-							break;
-						case 'toggle':
-							if (permission_exists('contact_update')) {
-								$database->toggle($array);
-							}
-							break;
+					if (!empty($_POST['action'])) {
+						switch ($_POST['action']) {
+							case 'copy':
+								if (permission_exists('contact_add')) {
+									$database->copy($array);
+								}
+								break;
+							case 'delete':
+								if (permission_exists('contact_delete')) {
+									$database->delete($array);
+								}
+								break;
+							case 'toggle':
+								if (permission_exists('contact_update')) {
+									$database->toggle($array);
+								}
+								break;
+						}
+					}
+					else {
+						//delete the checked rows when the save button is pressed
+						if (permission_exists('contact_delete')) {
+							$database->delete($array);
+						}
+						//remove the array so it is not saved with the contact
+						unset($array);
 					}
 				}
 
 				//redirect the user
-				if (in_array($_POST['action'], array('copy', 'delete', 'toggle'))) {
-					header('Location: contact_edit.php?id='.$id);
+				if (!empty($_POST['action']) && in_array($_POST['action'], array('copy', 'delete', 'toggle'))) {
+					header('Location: contact_edit.php?id='.$id.($query_string ? '&'.$query_string : ''));
 					exit;
 				}
 			}
@@ -617,7 +683,7 @@
 					$_SESSION["message"] = $text['message-update'];
 				}
 				//header('Location: contacts.php');
-				header('Location: contact_edit.php?id='.urlencode($contact_uuid ?? null));
+				header('Location: contact_edit.php?id='.urlencode($contact_uuid ?? null).($query_string ? '&'.$query_string : ''));
 				return;
 			}
 	}
@@ -1015,7 +1081,7 @@
 			}
 		};
 		if (search) {
-			xhttp.open("GET", "/core/contacts/contact_json.php?search="+search, true);
+			xhttp.open("GET", "/core/contacts/contact_json.php?search="+encodeURIComponent(search), true);
 		}
 		else {
 			xhttp.open("GET", "/core/contacts/contact_json.php", true);
@@ -1026,40 +1092,19 @@
 
 <?php
 
-//determine qr branding
-	if (!empty($settings->get('theme', 'qr_brand_image')) && $settings->get('theme', 'qr_brand_type') == 'image') {
-		echo "<img id='img-buffer' style='display: none;' src='".$settings->get('theme', 'qr_brand_image')."'>";
-		$qr_option = "image: $('#img-buffer')[0],";
-		$qr_mode = '4';
-		$qr_size = '0.2';
-	}
-	elseif (empty($settings->get('theme', 'qr_brand_image')) && !empty($settings->get('theme', 'qr_brand_type')) && $settings->get('theme', 'qr_brand_type') == 'image') {
-		$qr_option = '';
-		$qr_mode = '3';
-		$qr_size = '0';
-	}
-	elseif (!empty($settings->get('theme', 'qr_brand_image')) && $settings->get('theme', 'qr_brand_type') == 'text') {
-		$qr_option = 'label: "'.$settings->get('theme', 'qr_brand_text').'"';
-		$qr_mode = '2';
-		$qr_size = '0.05';
-	}
-	elseif (!empty($settings->get('theme', 'qr_brand_image')) && $settings->get('theme', 'qr_brand_type') == 'none') {
-		$qr_option = '';
-		$qr_mode = '3';
-		$qr_size = '0';
-	}
-	else {
-		echo "<img id='img-buffer' style='display: none;' src='".PROJECT_PATH."/themes/".$settings->get('domain', 'template', 'default')."/images/qr_code.png'>";
-		$qr_option = "image: $('#img-buffer')[0],";
-		$qr_mode = '4';
-		$qr_size = '0.2';
-	}
-
 //qr code generation
 	$_GET['type'] = "text";
 	$qr_vcard = true;
 	include "contacts_vcard.php";
-	echo "<input type='hidden' id='qr_vcard' value=\"".$qr_vcard."\">";
+	//generate the qr code image with the theme branding (qr_brand_type: image, text or none)
+	require_once __DIR__ . "/contact_qrcode.php";
+	$qr_image = contact_qrcode_data_uri(
+		(string) $qr_vcard,
+		(string) $settings->get('theme', 'qr_brand_type'),
+		(string) $settings->get('theme', 'qr_brand_image'),
+		(string) $settings->get('theme', 'qr_brand_text'),
+		(string) $settings->get('domain', 'template', 'default')
+	);
 	echo "<style>";
 	echo "	#qr_code_container {";
 	echo "		z-index: 999999; ";
@@ -1086,27 +1131,10 @@
 	echo "		height: auto; ";
 	echo "	}";
 	echo "</style>";
-	echo "<script src='".PROJECT_PATH."/resources/jquery/jquery-qrcode.min.js'></script>";
-	echo "<script language='JavaScript' type='text/javascript'>";
-	echo "	$(document).ready(function() {";
-	echo "		$('#qr_code').qrcode({ ";
-	echo "			render: 'image', ";
-	echo "			minVersion: 6, ";
-	echo "			maxVersion: 40, ";
-	echo "			ecLevel: 'H', ";
-	echo "			size: 650, ";
-	echo "			radius: 0.2, ";
-	echo "			quiet: 6, ";
-	echo "			background: '#fff', ";
-	echo "			mode: ".$qr_mode.", ";
-	echo "			mSize: ".$qr_size.", ";
-	echo "			mPosX: 0.5, ";
-	echo "			mPosY: 0.5, ";
-	echo "			text: document.getElementById('qr_vcard').value, ";
-	echo "			".$qr_option;
-	echo "		});";
-	echo "	});";
-	echo "</script>";
+	echo "<script language='JavaScript' type='text/javascript' src='".PROJECT_PATH."/resources/javascript/ui_effects.js.php'></script>";
+	if (!empty($qr_image)) {
+		echo "<div id='qr_code_source' style='display: none;'><img src='".$qr_image."'></div>";
+	}
 
 //styles and attachment viewing layer
 	if (permission_exists('contact_attachment_view') && !empty($contact_attachments) && is_array($contact_attachments)) {
@@ -1132,7 +1160,7 @@
 	echo "<div class='action_bar' id='action_bar'>\n";
 	echo "	<div class='heading'><b>".$text['title-contact-edit']."</b></div>\n";
 	echo "	<div class='actions'>\n";
-	echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$settings->get('theme', 'button_icon_back'),'id'=>'btn_back','collapse'=>'hide-xs','style'=>'margin-right: 15px;','link'=>'contact_view.php?id='.$contact_uuid]);
+	echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$settings->get('theme', 'button_icon_back'),'id'=>'btn_back','collapse'=>'hide-xs','style'=>'margin-right: 15px;','link'=>'contact_view.php?id='.$contact_uuid.($query_string ? '&'.$query_string : '')]);
 	if ($action == 'update') {
 		if (permission_exists('contact_phone_add')) {
 			echo button::create(['type'=>'button','label'=>$text['button-copy'],'icon'=>$settings->get('theme', 'button_icon_copy'),'id'=>'btn_copy','name'=>'btn_copy','style'=>'display: none;','onclick'=>"modal_open('modal-copy','btn_copy');"]);
@@ -1163,7 +1191,7 @@
 			echo button::create(['type'=>'button','label'=>$text['button-timer'],'icon'=>'clock','style'=>$btn_style,'title'=>$time_start,'collapse'=>'hide-sm-dn','onclick'=>"window.open('contact_timer.php?domain_uuid=".urlencode($domain_uuid)."&contact_uuid=".urlencode($contact_uuid)."','contact_time_".escape($contact_uuid)."','width=300, height=375, top=30, left='+(screen.width - 350)+', menubar=no, scrollbars=no, status=no, toolbar=no, resizable=no');"]);
 		}
 
-		echo button::create(['type'=>'button','label'=>$text['button-qr_code'],'icon'=>'qrcode','collapse'=>'hide-sm-dn','onclick'=>"$('#qr_code_container').fadeIn(400);"]);
+		echo button::create(['type'=>'button','label'=>$text['button-qr_code'],'icon'=>'qrcode','collapse'=>'hide-sm-dn','onclick'=>"show_qr_code();"]);
 		echo button::create(['type'=>'button','label'=>$text['button-vcard'],'icon'=>'address-card','collapse'=>'hide-sm-dn','link'=>'contacts_vcard.php?id='.urlencode($contact_uuid ?? null).'&type=download']);
 	}
 	//add edit
@@ -1505,7 +1533,7 @@ echo "		<div class='label'>\n";
 echo "			".$text['label-contact_time_zone']."\n";
 echo "		</div>\n";
 echo "		<div class='field no-wrap'>\n";
-echo "			<select class='formfld' id='contact_time_zone' name='contact_time_zone' style=''>\n";
+echo "			<select class='formfld searchable_select' id='contact_time_zone' name='contact_time_zone' style=''>\n";
 echo "				<option value=''></option>\n";
 //$list = DateTimeZone::listAbbreviations();
 $time_zone_identifiers = DateTimeZone::listIdentifiers();
@@ -1545,7 +1573,7 @@ echo "		<div class='label'>\n";
 echo "			".$text['label-contact_note']."\n";
 echo "		</div>\n";
 echo "		<div class='field no-wrap'>\n";
-echo "			<textarea class='formfld' style='width: 100%; height: 100%;' name='contact_note'>".$contact_note."</textarea>\n";
+echo "			<textarea class='formfld' style='width: 100%; height: 100%;' name='contact_note'>".escape($contact_note)."</textarea>\n";
 echo "		</div>\n";
 
 echo "		<div class='label empty_row' style='grid-row: 8 / span 99;'>\n";
@@ -2395,7 +2423,7 @@ if (permission_exists('contact_relation_view')) {
 				echo "			</div>\n";
 			}
 			echo "			<div class='button no-link' style='float: left; margin-top: 1px; margin-left: 8px;'>\n";
-			echo "				<a href='contact_edit.php?id=".escape($row['relation_contact_uuid'])."' target='_blank'>\n";
+			echo "				<a href='contact_edit.php?id=".urlencode($row['relation_contact_uuid'])."' target='_blank'>\n";
 			echo "					<span class='fas fa-user-group' style='color: ".$body_text_color."; float: left; margin-top: 7px; margin-left: 3px;'></span>\n";
 			echo "				</a>\n";
 			echo "			</div>\n";
@@ -2555,7 +2583,7 @@ if (permission_exists('contact_setting_view')) {
 if (permission_exists('contact_attachment_view')) {
 	$x = 0;
 	foreach($contact_attachments as $row) {
-		$attachment_type = strtolower(pathinfo($row['attachment_filename'], PATHINFO_EXTENSION));
+		$attachment_type = strtolower(pathinfo($row['attachment_filename'] ?? '', PATHINFO_EXTENSION));
 		$attachment_type_label = $attachment_type == 'jpg' || $attachment_type == 'jpeg' || $attachment_type == 'gif' || $attachment_type == 'png' ? $text['label-image'] : $text['label-file'];
 		echo "<div class='form_set card'>\n";
 		echo "	<div class='heading'>\n";
@@ -2576,27 +2604,18 @@ if (permission_exists('contact_attachment_view')) {
 		}
 		echo "		</div>\n";
 
-		//script
-		echo "<script>\n";
-		echo "	function display_attachment(id) {\n";
-		echo "		$('#contact_attachment_layer').load('contact_attachment.php?id=' + id + '&action=display', function(){\n";
-		echo "			$('#contact_attachment_layer').fadeIn(200);\n";
-		echo "		});\n";
-		echo "	}\n";
-		echo "</script>\n";
-
 		echo "	<div class='label'>\n";
 		echo "		".$text['label-attachment']."\n";
 		echo "	</div>\n";
 		echo "	<div class='field no-wrap'>\n";
-		$attachment_type = strtolower(pathinfo($row['attachment_filename'], PATHINFO_EXTENSION));
+		$attachment_type = strtolower(pathinfo($row['attachment_filename'] ?? '', PATHINFO_EXTENSION));
 		//if ($action == 'update') {
 			echo "<input type='hidden' name='attachment_filename' value=\"".escape($row['attachment_filename'])."\">\n";
 			if ($attachment_type == 'jpg' || $attachment_type == 'jpeg' || $attachment_type == 'gif' || $attachment_type == 'png') {
 				echo "<img src='data:image/".$attachment_type.";base64,".escape($row['attachment_content'])."' style='border: none; cursor: pointer; width: 100%; height: auto;' onclick=\"display_attachment('".escape($row['contact_attachment_uuid'])."');\">";
 			}
 			else {
-				echo "<a href='contact_attachment.php?id=".escape($row['contact_attachment_uuid'])."&action=download' style='font-size: 120%;'>".escape($row['attachment_filename'])."</a>";
+				echo "<a href='contact_attachment.php?id=".urlencode($row['contact_attachment_uuid'])."&action=download' style='font-size: 120%;'>".escape($row['attachment_filename'])."</a>";
 			}
 		//}
 		//else {
@@ -2610,7 +2629,7 @@ if (permission_exists('contact_attachment_view')) {
 		echo "		".$text['label-attachment_filename']."\n";
 		echo "	</div>\n";
 		echo "	<div class='field no-wrap'>\n";
-		echo "		<a href='contact_attachment.php?id=".escape($row['contact_attachment_uuid'])."&action=download' style='font-size: 120%;'>".escape($row['attachment_filename'])."</a>";
+		echo "		<a href='contact_attachment.php?id=".urlencode($row['contact_attachment_uuid'])."&action=download' style='font-size: 120%;'>".escape($row['attachment_filename'])."</a>";
 		echo "	</div>\n";
 
 		echo "	<div class='label'>\n";
@@ -2677,14 +2696,14 @@ if (permission_exists('contact_time_view')) {
 		echo "		".$text['label-time_start']."\n";
 		echo "	</div>\n";
 		echo "	<div class='field no-wrap'>\n";
-		echo "		<input class='formfld datetimesecpicker' data-toggle='datetimepicker' data-target='#time_start_$x' type='text' name='contact_times[$x][time_start]' id='time_start_$x' style='".($settings->get('domain', 'time_format') == '24h' ? 'min-width: 125px; width: 125px;' : 'min-width: 145px; width: 145px;')."' value='".escape($row["time_start"])."' onblur=\"$(this).datetimepicker('hide');\">\n";
+		echo "		<input class='formfld datetimesecpicker' data-toggle='datetimepicker' data-target='#time_start_$x' type='text' name='contact_times[$x][time_start]' id='time_start_$x' style='".($settings->get('domain', 'time_format') == '24h' ? 'min-width: 125px; width: 125px;' : 'min-width: 145px; width: 145px;')."' value='".escape($row["time_start"])."'>\n";
 		echo "	</div>\n";
 
 		echo "	<div class='label'>\n";
 		echo "		".$text['label-time_stop']."\n";
 		echo "	</div>\n";
 		echo "	<div class='field no-wrap'>\n";
-		echo "		<input class='formfld datetimesecpicker' data-toggle='datetimepicker' data-target='#time_stop_$x' type='text' name='contact_times[$x][time_stop]' id='time_stop_$x' style='".($settings->get('domain', 'time_format') == '24h' ? 'min-width: 125px; width: 125px;' : 'min-width: 145px; width: 145px;')."' value='".escape($row["time_stop"])."' onblur=\"$(this).datetimepicker('hide');\">\n";
+		echo "		<input class='formfld datetimesecpicker' data-toggle='datetimepicker' data-target='#time_stop_$x' type='text' name='contact_times[$x][time_stop]' id='time_stop_$x' style='".($settings->get('domain', 'time_format') == '24h' ? 'min-width: 125px; width: 125px;' : 'min-width: 145px; width: 145px;')."' value='".escape($row["time_stop"])."'>\n";
 		echo "	</div>\n";
 
 		echo "	<div class='label'>\n";
@@ -2714,7 +2733,7 @@ if (permission_exists('contact_note_view')) {
 			$contact_note = htmlspecialchars($contact_note, ENT_QUOTES, 'UTF-8');
 		}
 		if (permission_exists('contact_note_add')) {
-			$list_row_url = "contact_note_edit.php?contact_uuid=".escape($row['contact_uuid'])."&id=".escape($row['contact_note_uuid']);
+			$list_row_url = "contact_note_edit.php?contact_uuid=".urlencode($row['contact_uuid'])."&id=".urlencode($row['contact_note_uuid']);
 		}
 
 		echo "<div class='form_set card'>\n";

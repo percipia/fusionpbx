@@ -62,13 +62,12 @@
 	}
 
 //get the summary
-	$cdr = new xml_cdr;
-	$cdr->domain_uuid = $_SESSION['domain_uuid'];
-	$cdr->quick_select = $quick_select;
-	$cdr->start_stamp_begin = $start_stamp_begin_formatted ?? null;
-	$cdr->start_stamp_end = $start_stamp_end_formatted ?? null;
-	$cdr->include_internal = $include_internal ?? null;
-	$summary = $cdr->user_summary();
+	$xml_cdr = new xml_cdr(["database" => $database, "settings" => $settings, "destinations" => $destinations ?? null, "domain_uuid" => $domain_uuid]);
+	$xml_cdr->quick_select = $quick_select;
+	$xml_cdr->start_stamp_begin = $start_stamp_begin_formatted ?? null;
+	$xml_cdr->start_stamp_end = $start_stamp_end_formatted ?? null;
+	$xml_cdr->include_internal = $include_internal ?? null;
+	$summary = $xml_cdr->user_summary();
 
 //set the http header
 	if (!empty($_REQUEST['type']) && $_REQUEST['type'] == "csv") {
@@ -124,6 +123,9 @@
 	echo "<div class='action_bar' id='action_bar'>\n";
 	echo "	<div class='heading'><b>".$text['title-extension_summary']."</b></div>\n";
 	echo "	<div class='actions'>\n";
+	if (substr_count($_SERVER['HTTP_REFERER'], 'app/xml_cdr/xml_cdr_statistics.php') != 0) {
+		echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$settings->get('theme', 'button_icon_back'),'id'=>'btn_back','style'=>'margin-right: 15px;','link'=>'xml_cdr_statistics.php']);
+	}
 	if (permission_exists('xml_cdr_extension_summary_all') && $_GET['show'] != 'all') {
 		echo button::create(['type'=>'button','label'=>$text['button-show_all'],'icon'=>$settings->get('theme', 'button_icon_all'),'collapse'=>'hide-sm-dn','link'=>'xml_cdr_extension_summary.php?show=all']);
 	}

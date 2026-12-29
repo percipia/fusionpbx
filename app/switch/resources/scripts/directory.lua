@@ -135,7 +135,7 @@
 	if (domain_uuid == nil) then
 		if (domain_name ~= nil) then
 			local sql = "SELECT domain_uuid FROM v_domains ";
-			sql = sql .. "WHERE domain_name = :domain_name";
+			sql = sql .. "WHERE lower(domain_name) = lower(:domain_name)";
 			local params = {domain_name = domain_name};
 			if (debug["sql"]) then
 				freeswitch.consoleLog("notice", "[directory] SQL: " .. sql .. "; params: " .. json.encode(params) .. "\n");
@@ -352,6 +352,7 @@
 							end
 
 						--select this entry press 1
+						    session:flushDigits();
 							dtmf_digits = select_entry();
 
 						--if 1 is pressed then transfer the call

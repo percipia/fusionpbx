@@ -30,10 +30,7 @@
 	require_once "resources/paging.php";
 
 //check permissions
-	if (!(permission_exists('dialplan_add')
-		|| permission_exists('inbound_route_add')
-		|| permission_exists('outbound_route_add')
-		|| permission_exists('time_condition_add'))) {
+	if (!permission_exists('sip_profile_add')) {
 		echo "access denied";
 		exit;
 	}
@@ -42,9 +39,24 @@
 	$language = new text;
 	$text = $language->get();
 
+//validate the token
+	$token = new token;
+	if (!$token->validate($_SERVER['PHP_SELF']) && !$token->validate(dirname($_SERVER['PHP_SELF']) . '/sip_profile_edit.php')) {
+		message::add($text['message-invalid_token'],'negative');
+		header('Location: sip_profiles.php');
+		exit;
+	}
+
 //set the http get/post variable(s) to a php variable
-	$sip_profile_uuid = $_REQUEST["id"];
-	$sip_profile_name = $_REQUEST["name"];
+	$sip_profile_uuid = is_string($_REQUEST["id"] ?? null) ? $_REQUEST["id"] : '';
+	$sip_profile_name = is_string($_REQUEST["name"] ?? null) ? $_REQUEST["name"] : '';
+
+//validate the sip profile name, it is used as a file name and in the sofia xml config
+	if (!empty($sip_profile_name) && (!is_string($sip_profile_name) || !preg_match('/^[a-zA-Z0-9_-]+$/u', $sip_profile_name))) {
+		message::add($text['message-sip_profile_name_invalid'] ?? 'Invalid SIP Profile Name', 'negative');
+		header('Location: sip_profiles.php');
+		exit;
+	}
 
 //get existing sip profile names to prevent duplicates
 	$sql = "select sip_profile_name from v_sip_profiles";
@@ -137,7 +149,7 @@ if (is_uuid($sip_profile_uuid) && $sip_profile_name != '') {
 			message::add($text['message-sip_profile_unique'], 'negative', 5000);
 
 		//redirect
-			header("Location: sip_profile_edit.php?id=".$sip_profile_uuid);
+			header("Location: sip_profile_edit.php?id=".urlencode($sip_profile_uuid));
 			exit;
 
 	}

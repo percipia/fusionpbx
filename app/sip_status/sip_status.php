@@ -17,7 +17,7 @@
 
 	The Initial Developer of the Original Code is
 	Mark J Crane <markjcrane@fusionpbx.com>
-	Portions created by the Initial Developer are Copyright (C) 2008-2024
+	Portions created by the Initial Developer are Copyright (C) 2008-2025
 	the Initial Developer. All Rights Reserved.
 
 	Contributor(s):
@@ -40,8 +40,8 @@
 	$text = $language->get();
 
 //create event socket
-	$esl = event_socket::create();
-	if (!$esl->is_connected()) {
+	$event_socket = event_socket::create();
+	if (!$event_socket->is_connected()) {
 		message::add($text['error-event-socket'], 'negative', 5000);
 	}
 
@@ -74,11 +74,11 @@
 
 //get status
 	try {
-		$cmd = "sofia xmlstatus";
-		$xml_response = trim(event_socket::api($cmd));
+		$cmd = "api sofia xmlstatus";
+		$xml_response = trim($event_socket->request($cmd));
 		if ($xml_response) {
 			//read the xml string into an xml object
-			$xml = new SimpleXMLElement($xml_response);
+			$xml = new SimpleXMLElement($xml_response, LIBXML_NONET);
 
 			//sort the SIP profiles alphabetically
 			//turn into array
@@ -88,6 +88,14 @@
 			}
 
 			//sort the array
+			/**
+			 * Compares two XML elements based on their names and sorts them in a natural order.
+			 *
+			 * @param object $a The first XML element to compare.
+			 * @param object $b The second XML element to compare.
+			 *
+			 * @return int A negative integer, zero, or a positive integer if $a's name is less than, equal to, or greater than $b's name respectively.
+			 */
 			function sort_xml($a, $b) {
 				return strnatcmp($a->name, $b->name);
 			}
@@ -101,7 +109,7 @@
 			$xml_string .= "</profiles>";
 
 			//read the xml string into a new xml object
-			$xml = simplexml_load_string($xml_string);
+			$xml = simplexml_load_string($xml_string, 'SimpleXMLElement', LIBXML_NONET);
 		}
 	}
 	catch(Exception $e) {
@@ -109,10 +117,10 @@
 		message::add($message, 'negative', 5000);
 	}
 	try {
-		$cmd = "sofia xmlstatus gateway";
-		$xml_response = trim(event_socket::api($cmd));
+		$cmd = "api sofia xmlstatus gateway";
+		$xml_response = trim($event_socket->request($cmd));
 		if ($xml_response) {
-			$xml_gateways = new SimpleXMLElement($xml_response);
+			$xml_gateways = new SimpleXMLElement($xml_response, LIBXML_NONET);
 		}
 	}
 	catch(Exception $e) {
@@ -124,6 +132,10 @@
 	$registration = new registrations;
 	$registration->show = 'all';
 
+//create token
+	$object = new token;
+	$token = $object->create(dirname($_SERVER['PHP_SELF']) . '/cmd.php');
+
 //include the header
 	$document['title'] = $text['title-sip_status'];
 	require_once "resources/header.php";
@@ -133,11 +145,11 @@
 	echo "	<div class='heading'><b>".$text['title-sip_status']."</b></div>\n";
 	echo "	<div class='actions'>\n";
 	if (permission_exists('sip_status_flush_cache')) {
-		echo button::create(['type'=>'button','label'=>$text['button-flush_cache'],'icon'=>'eraser','collapse'=>'hide-xs','link'=>'cmd.php?action=cache-flush']);
+		echo button::create(['type'=>'button','label'=>$text['button-flush_cache'],'icon'=>'eraser','collapse'=>'hide-xs','link'=>'cmd.php?action=cache-flush&'.$token['name'].'='.$token['hash']]);
 	}
 	if (permission_exists('sip_status_command')) {
-		echo button::create(['type'=>'button','label'=>$text['button-reload_acl'],'icon'=>'shield-alt','collapse'=>'hide-xs','link'=>'cmd.php?action=reloadacl']);
-		echo button::create(['type'=>'button','label'=>$text['button-reload_xml'],'icon'=>'code','collapse'=>'hide-xs','link'=>'cmd.php?action=reloadxml']);
+		echo button::create(['type'=>'button','label'=>$text['button-reload_acl'],'icon'=>'shield-alt','collapse'=>'hide-xs','link'=>'cmd.php?action=reloadacl&'.$token['name'].'='.$token['hash']]);
+		echo button::create(['type'=>'button','label'=>$text['button-reload_xml'],'icon'=>'code','collapse'=>'hide-xs','link'=>'cmd.php?action=reloadxml&'.$token['name'].'='.$token['hash']]);
 	}
 	echo button::create(['type'=>'button','label'=>$text['button-refresh'],'icon'=>$settings->get('theme', 'button_icon_refresh'),'collapse'=>'hide-xs','style'=>'margin-left: 15px;','link'=>'sip_status.php']);
 	echo "	</div>\n";
@@ -148,7 +160,7 @@
 	echo "<br /><br />\n";
 
 	if (permission_exists('system_status_sofia_status')) {
-		echo "<b><a href='javascript:void(0);' onclick=\"$('#sofia_status').slideToggle();\">".$text['title-sofia-status']."</a></b>\n";
+		echo "<b><a href='javascript:void(0);' onclick=\"ui_effects.slide_toggle('sofia_status');\">".$text['title-sofia-status']."</a></b>\n";
 		echo "<br />\n";
 
 		echo "<div id='sofia_status' style='margin-top: 20px; margin-bottom: 40px;'>";
@@ -189,7 +201,7 @@
 		//gateways
 			if (!empty($xml_gateways) && $xml_gateways->gateway) {
 				foreach ($xml_gateways->gateway as $row) {
-					unset($gateway_name, $gateway_domain_name, $list_row_url);
+					unset($gateway_uuid, $gateway_name, $gateway_domain_name, $list_row_url);
 
 					if (is_array($gateways) && @sizeof($gateways) != 0) {
 						foreach($gateways as $field) {
@@ -209,7 +221,7 @@
 						echo "<a class='hide-md-up' href='".$list_row_url."'>".escape($gateway_name)."@...</a>";
 					}
 					else if (empty($gateway_domain_name)) {
-						echo !empty($gateway_name) ? escape($gateway_name) : $row->name;
+						echo !empty($gateway_name) ? escape($gateway_name) : escape($row->name);
 					}
 					else {
 						echo escape($gateway_name."@".$gateway_domain_name);
@@ -219,7 +231,7 @@
 					echo "	<td class='hide-sm-dn'>".escape($row->to)."</td>\n";
 					echo "	<td class='no-wrap'>".escape($row->state)."</td>\n";
 					echo "	<td class='center no-link'>";
-					echo button::create(['type'=>'button','class'=>'link','label'=>$text['button-stop'],'link'=>"cmd.php?profile=".urlencode($row->profile)."&gateway=".urlencode((!empty($gateway_uuid) ? $gateway_uuid : $row->name))."&action=killgw"]);
+					echo button::create(['type'=>'button','class'=>'link','label'=>$text['button-stop'],'link'=>"cmd.php?profile=".urlencode($row->profile)."&gateway=".urlencode((!empty($gateway_uuid) ? $gateway_uuid : $row->name))."&action=killgw&".$token['name'].'='.$token['hash']]);
 					echo "	</td>\n";
 					echo "</tr>\n";
 				}
@@ -245,9 +257,14 @@
 	}
 
 //sofia status profile
-	if ($esl && permission_exists('system_status_sofia_status_profile')) {
+	if ($event_socket && permission_exists('system_status_sofia_status_profile')) {
 		foreach ($sip_profiles as $sip_profile_name => $sip_profile_uuid) {
-			$xml_response = trim(event_socket::api("sofia xmlstatus profile $sip_profile_name"));
+			//skip profiles with a name that cannot be safely passed to the event socket
+			if (!preg_match('/^[a-zA-Z0-9_-]+$/u', (string) $sip_profile_name)) {
+				continue;
+			}
+			$xml_response = trim($event_socket->request("api sofia xmlstatus profile ".$sip_profile_name));
+
 			if ($xml_response == "Invalid Profile!") {
 				$xml_response = "<error_msg>Invalid Profile!</error_msg>";
 				$profile_state = 'stopped';
@@ -258,25 +275,25 @@
 			$xml_response = str_replace("<profile-info>", "<profile_info>", $xml_response);
 			$xml_response = str_replace("</profile-info>", "</profile_info>", $xml_response);
 			try {
-				$xml = new SimpleXMLElement($xml_response);
+				$xml = new SimpleXMLElement($xml_response, LIBXML_NONET);
 			}
 			catch(Exception $e) {
-				echo $e->getMessage();
+				echo escape($e->getMessage());
 			}
 
 			echo "<div class='action_bar sub'>\n";
-			echo "	<div class='heading'><b><a href='javascript:void(0);' onclick=\"$('#".escape($sip_profile_name)."').slideToggle();\">".$text['title-sofia-status-profile']." ".urlencode($sip_profile_name)."</a></b></div>\n";
+			echo "	<div class='heading'><b><a href='javascript:void(0);' onclick=\"ui_effects.slide_toggle('".escape($sip_profile_name)."');\">".$text['title-sofia-status-profile']." ".urlencode($sip_profile_name)."</a></b></div>\n";
 			echo "	<div class='actions'>\n";
-			echo button::create(['type'=>'button','label'=>$text['button-flush_registrations'],'icon'=>'eraser','collapse'=>'hide-xs','link'=>'cmd.php?profile='.urlencode($sip_profile_name).'&action=flush_inbound_reg']);
+			echo button::create(['type'=>'button','label'=>$text['button-flush_registrations'],'icon'=>'eraser','collapse'=>'hide-xs','link'=>'cmd.php?profile='.urlencode($sip_profile_name).'&action=flush_inbound_reg&'.$token['name'].'='.$token['hash']]);
 			echo button::create(['type'=>'button','label'=>$text['button-registrations'].' ('.$registration->count($sip_profile_name).')','icon'=>'phone-alt','collapse'=>'hide-xs','link'=>PROJECT_PATH.'/app/registrations/registrations.php?profile='.urlencode($sip_profile_name)]);
 			if ($profile_state == 'stopped') {
-				echo button::create(['type'=>'button','label'=>$text['button-start'],'icon'=>$settings->get('theme', 'button_icon_start'),'collapse'=>'hide-xs','link'=>'cmd.php?profile='.urlencode($sip_profile_name).'&action=start']);
+				echo button::create(['type'=>'button','label'=>$text['button-start'],'icon'=>$settings->get('theme', 'button_icon_start'),'collapse'=>'hide-xs','link'=>'cmd.php?profile='.urlencode($sip_profile_name).'&action=start&'.$token['name'].'='.$token['hash']]);
 			}
 			if ($profile_state == 'running') {
-				echo button::create(['type'=>'button','label'=>$text['button-stop'],'icon'=>$settings->get('theme', 'button_icon_stop'),'collapse'=>'hide-xs','link'=>'cmd.php?profile='.urlencode($sip_profile_name).'&action=stop']);
+				echo button::create(['type'=>'button','label'=>$text['button-stop'],'icon'=>$settings->get('theme', 'button_icon_stop'),'collapse'=>'hide-xs','link'=>'cmd.php?profile='.urlencode($sip_profile_name).'&action=stop&'.$token['name'].'='.$token['hash']]);
 			}
-			echo button::create(['type'=>'button','label'=>$text['button-restart'],'icon'=>$settings->get('theme', 'button_icon_reload'),'collapse'=>'hide-xs','link'=>'cmd.php?profile='.urlencode($sip_profile_name).'&action=restart']);
-			echo button::create(['type'=>'button','label'=>$text['button-rescan'],'icon'=>$settings->get('theme', 'button_icon_search'),'collapse'=>'hide-xs','link'=>'cmd.php?profile='.urlencode($sip_profile_name).'&action=rescan']);
+			echo button::create(['type'=>'button','label'=>$text['button-restart'],'icon'=>$settings->get('theme', 'button_icon_reload'),'collapse'=>'hide-xs','link'=>'cmd.php?profile='.urlencode($sip_profile_name).'&action=restart&'.$token['name'].'='.$token['hash']]);
+			echo button::create(['type'=>'button','label'=>$text['button-rescan'],'icon'=>$settings->get('theme', 'button_icon_search'),'collapse'=>'hide-xs','link'=>'cmd.php?profile='.urlencode($sip_profile_name).'&action=rescan&'.$token['name'].'='.$token['hash']]);
 			echo "	</div>\n";
 			echo "	<div style='clear: both;'></div>\n";
 			echo "</div>\n";
@@ -307,7 +324,7 @@
 				echo "	<tr><td class='vncell'>hold-music</td><td class='vtable'>&nbsp;".escape($row->{'hold-music'})."&nbsp;</td></tr>\n";
 				echo "	<tr><td class='vncell'>outbound-proxy</td><td class='vtable'>&nbsp;".escape($row->{'outbound-proxy'})."&nbsp;</td></tr>\n";
 				echo "	<tr><td class='vncell'>inbound-codecs</td><td class='vtable'>&nbsp;".escape($row->{'inbound-codecs'})."&nbsp;</td></tr>\n";
-				echo "	<tr><td class='vncell'>outbound-codecs</td><td class='vtable'>&nbsp;".$row->{'outbound-codecs'}."&nbsp;</td></tr>\n";
+				echo "	<tr><td class='vncell'>outbound-codecs</td><td class='vtable'>&nbsp;".escape($row->{'outbound-codecs'})."&nbsp;</td></tr>\n";
 				echo "	<tr><td class='vncell'>tel-event</td><td class='vtable'>&nbsp;".escape($row->{'tel-event'})."&nbsp;</td></tr>\n";
 				echo "	<tr><td class='vncell'>dtmf-mode</td><td class='vtable'>&nbsp;".escape($row->{'dtmf-mode'})."&nbsp;</td></tr>\n";
 				echo "	<tr><td class='vncell'>cng</td><td class='vtable'>&nbsp;".escape($row->cng)."&nbsp;</td></tr>\n";
@@ -334,9 +351,9 @@
 	}
 
 //status
-	if ($esl->is_connected() && permission_exists('sip_status_switch_status')) {
-		$response = event_socket::api("status");
-		echo "<b><a href='javascript:void(0);' onclick=\"$('#status').slideToggle();\">".$text['title-status']."</a></b>\n";
+	if ($event_socket->is_connected() && permission_exists('sip_status_switch_status')) {
+		$response = $event_socket->request("api status");
+		echo "<b><a href='javascript:void(0);' onclick=\"ui_effects.slide_toggle('status');\">".$text['title-status']."</a></b>\n";
 		echo "<div id='status' style='margin-top: 20px; font-size: 9pt;'>";
 		echo "<div class='card'>\n";
 		echo "<pre style='margin-bottom: 0;'>";
@@ -348,5 +365,3 @@
 
 //include the footer
 	require_once "resources/footer.php";
-
-?>

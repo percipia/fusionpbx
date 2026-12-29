@@ -90,7 +90,7 @@ class registrations {
 		$this->domain_name = $setting_array['domain_name'] ?? $_SESSION['domain_name'] ?? '';
 
 		//set objects
-		$this->database     = $setting_array['database'] ?? database::new();
+		$this->database = $setting_array['database'] ?? database::new();
 		$this->event_socket = $setting_array['event_socket'] ?? event_socket::create();
 
 		//trap passing an invalid connection object for communicating to the switch
@@ -101,8 +101,8 @@ class registrations {
 
 		//assign private variables
 		$this->permission_prefix = 'registration_';
-		$this->list_page         = 'registrations.php';
-		$this->show              = 'local';
+		$this->list_page = 'registrations.php';
+		$this->show = 'local';
 	}
 
 	/**
@@ -116,7 +116,7 @@ class registrations {
 
 		//add multi-lingual support
 		$language = new text;
-		$text     = $language->get(null, '/app/registrations');
+		$text = $language->get(null, '/app/registrations');
 
 		//initialize the id used in the registrations array
 		$id = 0;
@@ -140,10 +140,10 @@ class registrations {
 		$sql = "select sip_profile_name from v_sip_profiles ";
 		$sql .= "where true ";
 		if (!empty($profile) && $profile != 'all') {
-			$sql                            .= "and sip_profile_name = :sip_profile_name ";
+			$sql .= "and sip_profile_name = :sip_profile_name ";
 			$parameters['sip_profile_name'] = $profile;
 		}
-		$sql          .= "and sip_profile_enabled = true ";
+		$sql .= "and sip_profile_enabled = true ";
 		$sip_profiles = $this->database->select($sql, $parameters ?? null, 'all');
 
 		if (!empty($sip_profiles)) {
@@ -154,8 +154,13 @@ class registrations {
 			while ($event_socket->is_connected() && $i < $count) {
 				$field = $sip_profiles[$i++];
 
+				//skip profiles with a name that cannot be safely passed to the event socket
+				if (!preg_match('/^[a-zA-Z0-9_-]+$/u', $field['sip_profile_name'])) {
+					continue;
+				}
+
 				//get sofia status profile information including registrations
-				$cmd          = "api sofia xmlstatus profile '" . $field['sip_profile_name'] . "' reg";
+				$cmd = "api sofia xmlstatus profile '" . $field['sip_profile_name'] . "' reg";
 				$xml_response = trim($event_socket->request($cmd));
 
 				//show an error message
@@ -164,22 +169,34 @@ class registrations {
 					$xml_response = "<error_msg>" . escape($text['label-message']) . "</error_msg>";
 				}
 
-				//sanitize the XML
+				// Replace unescaped ampersands (&) with valid XML entities to avoid malformed XML (e.g., "&" → "&amp;")
+				$xml_response = preg_replace('/&(?!(?:lt|gt|amp|quot|apos|#\d+|#x[\da-f]+);)/i', '&amp;', $xml_response);
+
+				// Sanitizes the string by stripping out any invalid or malformed UTF-8 sequences
 				if (function_exists('iconv')) {
 					$xml_response = iconv("utf-8", "utf-8//IGNORE", $xml_response);
 				}
+
+				// Remove invalid XML 1.0 control characters (single pass)
 				$xml_response = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $xml_response);
+
+				// Replace invalid dash character in the XML Tag name
 				$xml_response = str_replace("<profile-info>", "<profile_info>", $xml_response);
 				$xml_response = str_replace("</profile-info>", "</profile_info>", $xml_response);
+
+				// Removes less than and greater than characters
 				$xml_response = str_replace("&lt;", "", $xml_response);
 				$xml_response = str_replace("&gt;", "", $xml_response);
+
+				// Decode the XML and convert it to an array
 				if (strlen($xml_response) > 101) {
 					try {
-						$xml = new SimpleXMLElement($xml_response);
+						//parse the xml, disable network access to prevent external entity retrieval
+						$xml = new SimpleXMLElement($xml_response, LIBXML_NONET);
 					} catch (Exception $e) {
 						echo basename(__FILE__) . "<br />\n";
 						echo "line: " . __line__ . "<br />\n";
-						echo "error: " . $e->getMessage() . "<br />\n";
+						echo "error: " . escape($e->getMessage()) . "<br />\n";
 						//echo $xml_response;
 						exit;
 					}
@@ -199,7 +216,7 @@ class registrations {
 
 						//build the registrations array
 						//$registrations[0] = $row;
-						$user_array                             = explode('@', $row['user'] ?? '');
+						$user_array = explode('@', $row['user'] ?? '');
 						$registrations[$id]['user']             = $row['user'] ?? '';
 						$registrations[$id]['call-id']          = $row['call-id'] ?? '';
 						$registrations[$id]['contact']          = $row['contact'] ?? '';
@@ -240,10 +257,10 @@ class registrations {
 							$registrations[$id]['lan-ip'] = $lan_ip;
 						} elseif (preg_match('/real=\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/', $row['contact'] ?? '', $ip_match)) {
 							//get ip address for snom phones
-							$lan_ip                       = str_replace('real=', '', $ip_match[0]);
+							$lan_ip = str_replace('real=', '', $ip_match[0]);
 							$registrations[$id]['lan-ip'] = $lan_ip;
 						} elseif (preg_match('/\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/', $row['contact'] ?? '', $ip_match)) {
-							$lan_ip                       = preg_replace('/_/', '.', $ip_match[0]);
+							$lan_ip = preg_replace('/_/', '.', $ip_match[0]);
 							$registrations[$id]['lan-ip'] = $lan_ip;
 						} else {
 							$registrations[$id]['lan-ip'] = '';
@@ -252,7 +269,7 @@ class registrations {
 						//remove unrelated domains
 						if (!permission_exists('registration_all') || $this->show != 'all') {
 							if ($registrations[$id]['sip-auth-realm'] == $this->domain_name) {
-							} elseif ($user_array[1] == $this->domain_name) {
+							} elseif (($user_array[1] ?? '') == $this->domain_name) {
 							} else {
 								unset($registrations[$id]);
 							}
@@ -339,7 +356,7 @@ class registrations {
 
 			//add multi-lingual support
 			$language = new text;
-			$text     = $language->get();
+			$text = $language->get();
 
 			//validate the token
 			$token = new token;
@@ -352,7 +369,20 @@ class registrations {
 			//filter out unchecked registrations
 			if (is_array($records) && @sizeof($records) != 0) {
 				foreach ($records as $record) {
-					if ($record['checked'] == 'true' && !empty($record['user']) && !empty($record['profile'])) {
+					if (is_array($record) && ($record['checked'] ?? '') == 'true' && !empty($record['user']) && !empty($record['profile'])) {
+						//remove registrations from unrelated domains
+						if (!permission_exists($this->permission_prefix . 'all') && !if_group('superadmin')) {
+							$user_array = explode('@', $record['user']);
+							if (isset($user_array[1])) {
+								//the user defines a domain, it must be the current domain
+								if ($user_array[1] != $this->domain_name) {
+									continue;
+								}
+							} elseif (($record['domain'] ?? '') != $this->domain_name) {
+								continue;
+							}
+						}
+
 						$registrations[] = $record;
 					}
 				}
@@ -362,7 +392,7 @@ class registrations {
 			if (is_array($registrations) && @sizeof($registrations) != 0) {
 
 				//retrieve sip profiles list
-				$sql          = "select sip_profile_name as name from v_sip_profiles ";
+				$sql = "select sip_profile_name as name from v_sip_profiles ";
 				$sip_profiles = $this->database->select($sql, null, 'all');
 				unset($sql);
 
@@ -375,11 +405,19 @@ class registrations {
 					if (is_array($registrations)) {
 						foreach ($registrations as $registration) {
 
+							//clear the command arguments so a previous registration's values are not reused
+							$command = null;
+							$profile = null;
+							$user = null;
+							$host = null;
+							$vendor = null;
+
 							//validate the submitted profile
 							if (!empty($registration['profile']) && is_array($sip_profiles) && @sizeof($sip_profiles) != 0) {
 								foreach ($sip_profiles as $field) {
-									if ($field['name'] == $registration['profile']) {
-										$profile = $registration['profile'];
+									if ($field['name'] == $registration['profile'] && preg_match('/^[a-zA-Z0-9_-]+$/u', $field['name'])) {
+										//use the profile name from the database, not the submitted value
+										$profile = $field['name'];
 										break;
 									}
 								}
@@ -389,17 +427,17 @@ class registrations {
 							}
 
 							//validate the submitted user
-							if (!empty($registration['user'])) {
+							if (!empty($registration['user']) && is_string($registration['user'])) {
 								$user = preg_replace('#[^a-zA-Z0-9_\-\.\@]#', '', $registration['user']);
 							}
 
 							//validate the submitted host
-							if (!empty($registration['host'])) {
+							if (!empty($registration['host']) && is_string($registration['host'])) {
 								$host = preg_replace('#[^a-zA-Z0-9_\-\.]#', '', $registration['host']);
 							}
 
 							//lookup vendor by agent
-							if (!empty($registration['agent'])) {
+							if (!empty($registration['agent']) && is_string($registration['agent'])) {
 								$vendor = device::get_vendor_by_agent($registration['agent']);
 							}
 
@@ -407,18 +445,18 @@ class registrations {
 							if (!empty($profile) && $user) {
 								switch ($action) {
 									case 'unregister':
-										$command          = "sofia profile " . $profile . " flush_inbound_reg " . $user;
+										$command = "sofia profile " . $profile . " flush_inbound_reg " . $user;
 										$response_message = $text['message-registrations_unregistered'];
 										break;
 									case 'provision':
 										if ($vendor && $host) {
-											$command          = "lua app.lua event_notify " . $profile . " check_sync " . $user . " " . $vendor . " " . $host;
+											$command = "lua app.lua event_notify " . $profile . " check_sync " . $user . " " . $vendor . " " . $host;
 											$response_message = $text['message-registrations_provisioned'];
 										}
 										break;
 									case 'reboot':
 										if ($vendor && $host) {
-											$command          = "lua app.lua event_notify " . $profile . " reboot " . $user . " " . $vendor . " " . $host;
+											$command = "lua app.lua event_notify " . $profile . " reboot " . $user . " " . $vendor . " " . $host;
 											$response_message = $text['message-registrations_rebooted'];
 										}
 										break;
@@ -430,9 +468,9 @@ class registrations {
 
 							//send the api command
 							if (!empty($command) && $event_socket->is_connected()) {
-								$response                       = $event_socket->request('api ' . $command);
+								$response = $event_socket->request('api ' . $command);
 								$response_api[$user]['command'] = $command;
-								$response_api[$user]['log']     = $response;
+								$response_api[$user]['log'] = $response;
 							}
 						}
 					}

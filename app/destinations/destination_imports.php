@@ -38,18 +38,6 @@
 	$language = new text;
 	$text = $language->get();
 
-//built in str_getcsv requires PHP 5.3 or higher, this function can be used to reproduct the functionality but requirs PHP 5.1.0 or higher
-	if(!function_exists('str_getcsv')) {
-		function str_getcsv($input, $delimiter = ",", $enclosure = '"', $escape = "\\") {
-			$fp = fopen("php://memory", 'r+');
-			fputs($fp, $input);
-			rewind($fp);
-			$data = fgetcsv($fp, null, $delimiter, $enclosure); // $escape only got added in 5.3.0
-			fclose($fp);
-			return $data;
-		}
-	}
-
 //get the http get values and set them as php variables
 	$action = $_POST["action"] ?? null;
 	$from_row = $_POST["from_row"] ?? null;
@@ -60,10 +48,19 @@
 	$destination_context = $_POST["destination_context"] ?? null;
 	$destination_record = $_POST["destination_record"] ?? null;
 
+//validate the delimiter and enclosure, they are passed to str_getcsv
+	if (!empty($delimiter) && !in_array($delimiter, [',', '|', "\t"], true)) {
+		$delimiter = ',';
+	}
+	if (!empty($enclosure) && $enclosure !== '"') {
+		$enclosure = '"';
+	}
+
 //set the defaults
 	$destination_type = $destination_type ?? 'inbound';
 	$destination_context = $destination_context ?? 'public';
-	$from_row = $from_row ?? '2';
+	$from_row = is_numeric($from_row) ? intval($from_row) : 2;
+	$from_row = ($from_row >= 1 && $from_row <= 99) ? $from_row : 2;
 	$destination_enabled = $destination_enabled ?? true;
 	if ($destination_type =="outbound" && $destination_context == "public") { $destination_context = $_SESSION['domain_name']; }
 	if ($destination_type =="outbound" && empty($destination_context)) { $destination_context = $_SESSION['domain_name']; }
@@ -73,18 +70,19 @@
 		$file = $settings->get('server', 'temp')."/destinations-".$_SESSION['domain_name'].".csv";
 		file_put_contents($file, $_POST['data']);
 		$_SESSION['file'] = $file;
-		$_SESSION['file_name'] = $_FILES['ulfile']['name'];
+		$_SESSION['file_name'] = basename($_FILES['ulfile']['name']);
 	}
 
 //copy the csv file
 	//$_POST['submit'] == "Upload" &&
 	if (!empty($_FILES['ulfile']['tmp_name']) && is_uploaded_file($_FILES['ulfile']['tmp_name']) && permission_exists('destination_upload')) {
-		if ($_POST['type'] == 'csv') {
-			move_uploaded_file($_FILES['ulfile']['tmp_name'], $settings->get('server', 'temp').'/'.$_FILES['ulfile']['name']);
-			$save_msg = "Uploaded file to ".$settings->get('server', 'temp')."/". htmlentities($_FILES['ulfile']['name']);
+		if ($_POST['type'] == 'csv' && strtolower(pathinfo($_FILES['ulfile']['name'], PATHINFO_EXTENSION)) == 'csv') {
+			$upload_name = basename($_FILES['ulfile']['name']);
+			move_uploaded_file($_FILES['ulfile']['tmp_name'], $settings->get('server', 'temp').'/'.$upload_name);
+			$save_msg = "Uploaded file to ".$settings->get('server', 'temp')."/". htmlentities($upload_name);
 			//system('chmod -R 744 '.$settings->get('server', 'temp').'*');
 			unset($_POST['txtCommand']);
-			$file = $settings->get('server', 'temp').'/'.$_FILES['ulfile']['name'];
+			$file = $settings->get('server', 'temp').'/'.$upload_name;
 			$_SESSION['file'] = $file;
 		}
 	}
@@ -133,6 +131,14 @@
 	}
 
 //get the parent table
+	/**
+	 * Retrieves the parent table of a given table in a database schema.
+	 *
+	 * @param array  $schema     Database schema containing table information
+	 * @param string $table_name Name of the table for which to retrieve the parent
+	 *
+	 * @return mixed Parent table name, or null if no matching table is found
+	 */
 	function get_parent($schema,$table_name) {
 		foreach ($schema as $row) {
 			if ($row['table'] == $table_name) {
@@ -152,13 +158,33 @@
 				exit;
 			}
 
+		//create the permission object
+			$p = permissions::new();
+
 		//user selected fields
-			$fields = $_POST['fields'];
-			$domain_uuid = $_POST['domain_uuid'];
-			$destination_record = $_POST['destination_record'];
-			$destination_type = $_POST['destination_type'];
-			$destination_context = $_POST['destination_context'];
-			$destination_enabled = $_POST['destination_enabled'];
+			$fields = is_array($_POST['fields'] ?? null) ? $_POST['fields'] : [];
+			$destination_record = $_POST['destination_record'] ?? null;
+			$destination_type = $_POST['destination_type'] ?? 'inbound';
+			$destination_context = $_POST['destination_context'] ?? 'public';
+			$destination_enabled = $_POST['destination_enabled'] ?? true;
+
+		//limit the fields to the destination schema, they are used as array keys and table names
+			if (!empty($schema)) {
+				$schema_fields = [];
+				foreach ($schema as $row) {
+					if (isset($row['table']) && !empty($row['fields'])) {
+						foreach ($row['fields'] as $field_name) {
+							$schema_fields[] = $row['table'].'.'.$field_name;
+						}
+					}
+				}
+				foreach ($fields as $key => $value) {
+					if (!is_string($value) || !in_array($value, $schema_fields, true)) {
+						unset($fields[$key]);
+					}
+				}
+				unset($schema_fields);
+			}
 
 		//set the domain_uuid
 			$domain_uuid = $_SESSION['domain_uuid'];
@@ -210,8 +236,8 @@
 									//get the destination_number
 									if ($key === 'destination_number') { $destination_number = $result[$key]; }
 									if ($key === 'destination_description') { $destination_description = $result[$key]; }
-									if ($key === 'destination_app') { $destination_app = $result[$key]; echo "destination_app $destination_app\n"; }
-									if ($key === 'destination_data') { $destination_data = $result[$key]; echo "destination_data $destination_data\n"; }
+									if ($key === 'destination_app') { $destination_app = $result[$key]; }
+									if ($key === 'destination_data') { $destination_data = $result[$key]; }
 								}
 
 							//add the actions
@@ -219,7 +245,7 @@
 									//build the array
 										if (!empty($row['destination_actions']) && is_json($row['destination_actions'])) {
 											// use destination_actions json
-											$destination_actions_json = $row['destination_actions']; 
+											$destination_actions_json = $row['destination_actions'];
 											$destination_actions = json_decode($row['destination_actions'], true);
 											$row['destination_app'] = $destination_actions[array_key_last($destination_actions)]['destination_app'];
 											$row['destination_data'] = $destination_actions[array_key_last($destination_actions)]['destination_data'];
@@ -247,6 +273,8 @@
 										$destination_accountcode = $row['destination_accountcode'];
 										$destination_cid_name_prefix = $row['destination_cid_name_prefix'];
 										$destination_description = $row['destination_description'];
+										//sanitize the caller id prefix
+										$destination_cid_name_prefix = str_replace(array('$', '{', '}'), '', (string) $destination_cid_name_prefix);
 
 									//convert the number to a regular expression
 										if (isset($destination_prefix) && !empty($destination_prefix)) {
@@ -509,16 +537,22 @@
 
 							//process a chunk of the array
 								if ($row_id === 1000) {
+									//add the dialplan permission
+									$p->add("dialplan_add", "temp");
+									$p->add("dialplan_edit", "temp");
 
 									//save to the data
-										$database->save($array);
-										//$message = $database->message;
+									$database->save($array);
+
+									//remove the temporary permission
+									$p->delete("dialplan_add", "temp");
+									$p->delete("dialplan_edit", "temp");
 
 									//clear the array
-										unset($array);
+									unset($array);
 
 									//set the row id back to 0
-										$row_id = 0;
+									$row_id = 0;
 								}
 
 						}
@@ -529,10 +563,27 @@
 
 				//save to the data
 					if (!empty($array) && is_array($array)) {
+						//add the dialplan permission
+						$p->add("dialplan_add", "temp");
+						$p->add("dialplan_edit", "temp");
+
+						//save to the data
 						$database->save($array);
-						//$message = $database->message;
+
+						//remove the temporary permission
+						$p->delete("dialplan_add", "temp");
+						$p->delete("dialplan_edit", "temp");
 					}
 
+			}
+
+		//clear the cache
+			$cache = new cache;
+			if ($settings->get('destinations', 'dialplan_mode', '') == 'multiple') {
+				$cache->delete("dialplan:".$_SESSION["domain_name"]);
+			}
+			if ($settings->get('destinations', 'dialplan_mode', '') == 'single') {
+				$response = $cache->flush();
 			}
 
 		//send the redirect header
@@ -553,11 +604,10 @@
 			}
 
 		//user selected fields
-			$fields = $_POST['fields'];
-			$domain_uuid = $_POST['domain_uuid'];
-			$destination_type = $_POST['destination_type'];
-			$destination_context = $_POST['destination_context'];
-			$destination_enabled = $_POST['destination_enabled'];
+			$fields = is_array($_POST['fields'] ?? null) ? $_POST['fields'] : [];
+			$destination_type = $_POST['destination_type'] ?? 'inbound';
+			$destination_context = $_POST['destination_context'] ?? 'public';
+			$destination_enabled = $_POST['destination_enabled'] ?? true;
 
 		//set the domain_uuid
 			$domain_uuid = $_SESSION['domain_uuid'];
@@ -756,7 +806,7 @@
 				echo "		".$text['label-file_name']."\n";
 				echo "</td>\n";
 				echo "<td class='vtable' align='left'>\n";
-				echo "		<b>".$_SESSION['file_name']."</b>\n";
+				echo "		<b>".escape($_SESSION['file_name'])."</b>\n";
 				echo "<br />\n";
 				//echo $text['description-file_name']."\n";
 				echo "</td>\n";
@@ -823,8 +873,8 @@
 				echo "	<span class='switch'>\n";
 			}
 			echo "		<select class='formfld' id='destination_record' name='destination_record'>\n";
-			echo "			<option value='false' ".($destination_record === false ? "selected='selected'" : null).">".$text['option-false']."</option>\n";
-			echo "			<option value='true' ".($destination_record === true ? "selected='selected'" : null).">".$text['option-true']."</option>\n";
+			echo "			<option value='false' ".(filter_var($destination_record ?? null, FILTER_VALIDATE_BOOLEAN) === false ? "selected='selected'" : null).">".$text['option-false']."</option>\n";
+			echo "			<option value='true' ".(filter_var($destination_record ?? null, FILTER_VALIDATE_BOOLEAN) === true ? "selected='selected'" : null).">".$text['option-true']."</option>\n";
 			echo "		</select>\n";
 			if ($input_toggle_style_switch) {
 				echo "		<span class='slider'></span>\n";
@@ -902,8 +952,8 @@
 				echo "	<span class='switch'>\n";
 			}
 			echo "		<select class='formfld' id='destination_enabled' name='destination_enabled'>\n";
-			echo "			<option value='true' ".($destination_enabled === true ? "selected='selected'" : null).">".$text['option-true']."</option>\n";
-			echo "			<option value='false' ".($destination_enabled === false ? "selected='selected'" : null).">".$text['option-false']."</option>\n";
+			echo "			<option value='true' ".(filter_var($destination_enabled ?? null, FILTER_VALIDATE_BOOLEAN) === true ? "selected='selected'" : null).">".$text['option-true']."</option>\n";
+			echo "			<option value='false' ".(filter_var($destination_enabled ?? null, FILTER_VALIDATE_BOOLEAN) === false ? "selected='selected'" : null).">".$text['option-false']."</option>\n";
 			echo "		</select>\n";
 			if ($input_toggle_style_switch) {
 				echo "		<span class='slider'></span>\n";

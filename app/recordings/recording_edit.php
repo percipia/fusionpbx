@@ -17,7 +17,7 @@
 
 	The Initial Developer of the Original Code is
 	Mark J Crane <markjcrane@fusionpbx.com>
-	Portions created by the Initial Developer are Copyright (C) 2008-2025
+	Portions created by the Initial Developer are Copyright (C) 2008-2026
 	the Initial Developer. All Rights Reserved.
 
 	Contributor(s):
@@ -43,7 +43,10 @@
 	$recording_name = '';
 	$recording_message = '';
 	$recording_description = '';
+	$recording_speed = '1.0';
 	$recording_uuid = '';
+	$speed_enabled = false;
+	$speed_options = [];
 	$translate_enabled = false;
 	$language_enabled = false;
 
@@ -64,6 +67,8 @@
 		$speech = new speech($settings);
 		$voices = $speech->get_voices();
 		$recording_extension = $speech->get_format();
+		$speed_enabled = $speech->is_speed_enabled();
+		$speed_options = $speed_enabled ? $speech->get_speed_options() : [];
 		//$speech_models = $speech->get_models();
 		//$translate_enabled = $speech->get_translate_enabled();
 		//$language_enabled = $speech->get_language_enabled();
@@ -87,6 +92,32 @@
 		//$languages = $transcribe->get_languages();
 	}
 
+// Set variables from http GET parameters
+	$page = is_numeric($_GET['page'] ?? '') ? $_GET['page'] : 0;
+	$order_by = preg_replace('#[^a-zA-Z0-9_\-]#', '', is_string($_GET['order_by'] ?? null) ? $_GET['order_by'] : '');
+	$order = ($_GET['order'] ?? '') === 'desc' ? 'desc' : 'asc';
+	$search = is_string($_GET['search'] ?? null) ? $_GET['search'] : '';
+	$show = is_string($_GET['show'] ?? null) ? $_GET['show'] : '';
+
+// Build the query string
+	$param = [];
+	if (!empty($page)) {
+		$param['page'] = $page;
+	}
+	if (!empty($_GET['order_by'])) {
+		$param['order_by'] = $order_by;
+	}
+	if (!empty($_GET['order'])) {
+		$param['order'] = $order;
+	}
+	if (!empty($search)) {
+		$param['search'] = $search;
+	}
+	if (!empty($show) && $show == 'all' && permission_exists('recording_all')) {
+		$param['show'] = $show;
+	}
+	$query_string = http_build_query($param);
+
 //get recording id
 	if (!empty($_REQUEST["id"]) && is_uuid($_REQUEST["id"])) {
 		$recording_uuid = $_REQUEST["id"];
@@ -94,6 +125,32 @@
 	}
 	else {
 		$action = 'add';
+	}
+
+//verify the recording belongs to the current domain unless allowed to access all domains,
+//the uuid is used to update the record and the save does not limit the update by domain
+	if (!permission_exists('recording_all')) {
+		$checked_uuids = [];
+		if (!empty($recording_uuid) && is_uuid($recording_uuid)) {
+			$checked_uuids[] = $recording_uuid;
+		}
+		if (is_uuid($_POST["recording_uuid"] ?? '')) {
+			$checked_uuids[] = $_POST["recording_uuid"];
+		}
+		foreach ($checked_uuids as $checked_uuid) {
+			$sql = "select recording_uuid from v_recordings ";
+			$sql .= "where domain_uuid = :domain_uuid ";
+			$sql .= "and recording_uuid = :recording_uuid ";
+			$parameters['domain_uuid'] = $domain_uuid;
+			$parameters['recording_uuid'] = $checked_uuid;
+			$row = $database->select($sql, $parameters, 'row');
+			if (empty($row)) {
+				echo "access denied";
+				exit;
+			}
+			unset($sql, $parameters, $row);
+		}
+		unset($checked_uuids);
 	}
 
 //get the form value and set to php variables
@@ -105,6 +162,8 @@
 		//$recording_language = $_POST["recording_language"];
 		//$translate = $_POST["translate"];
 		$recording_voice = $_POST["recording_voice"];
+		$recording_speed_allowed = array_keys($speed_options ?? []);
+		$recording_speed = (!empty($recording_speed_allowed) && in_array($_POST["recording_speed"] ?? '', $recording_speed_allowed)) ? $_POST["recording_speed"] : '1.0';
 		$recording_message = $_POST["recording_message"];
 		$recording_description = $_POST["recording_description"];
 
@@ -133,6 +192,14 @@
 		//get recording uuid to edit
 		$recording_uuid = $_POST["recording_uuid"] ?? '';
 
+		//validate the token
+		$token = new token;
+		if (!$token->validate($_SERVER['PHP_SELF'])) {
+			message::add($text['message-invalid_token'],'negative');
+			header('Location: recordings.php'.($query_string ? '?'.$query_string : ''));
+			exit;
+		}
+
 		//delete the recording
 		if (permission_exists('recording_delete')) {
 			if (!empty($_POST['action']) && $_POST['action'] == 'delete' && is_uuid($recording_uuid)) {
@@ -145,17 +212,9 @@
 				$obj->delete($array);
 
 				//redirect
-				header('Location: recordings.php');
+				header('Location: recordings.php'.($query_string ? '?'.$query_string : ''));
 				exit;
 			}
-		}
-
-		//validate the token
-		$token = new token;
-		if (!$token->validate($_SERVER['PHP_SELF'])) {
-			message::add($text['message-invalid_token'],'negative');
-			header('Location: recordings.php');
-			exit;
 		}
 
 		//check for all required data
@@ -233,27 +292,47 @@
 					$speech->audio_filename = $recording_filename;
 					//$speech->audio_model = $recording_model ?? '';
 					$speech->audio_voice = $recording_voice;
+					if ($speed_enabled) {
+						$speech->audio_speed = (float)$recording_speed;
+					}
 					//$speech->audio_language = $recording_language;
 					//$speech->audio_translate = $translate;
 					$speech->audio_message = $recording_message;
 					$speech->speech();
 
-					//fix invalid riff & data header lengths in generated wave file
-					if ($speech_engine == 'openai') {
-						$recording_filename_temp = str_replace('.'.$recording_extension, '.tmp.'.$recording_extension, $recording_filename);
-						if (file_exists($recording_path.'/'.$recording_filename)) {
-							exec('sox --ignore-length '.escapeshellarg($recording_path.'/'.$recording_filename).' '.escapeshellarg($recording_path.'/'.$recording_filename_temp));
+					//each speech engine outputs its own native format (wav for openai/local/inworld,
+					//mp3 for elevenlabs). if the target file name uses a different extension (e.g. an
+					//uploaded .mp3 being regenerated) the content is transcoded to match the extension,
+					//otherwise it plays back incorrectly. the file name is never changed so existing
+					//references (ivr, ring group, voicemail, etc.) remain valid.
+					$recording_file = $recording_path.'/'.$recording_filename;
+					$source_format = $speech->get_format();
+					if (file_exists($recording_file) && in_array($recording_extension, ['mp3', 'wav'], true)) {
+						$recording_file_temp = $recording_file.'.tmp';
+						if ($source_format != $recording_extension) {
+							//transcode the generated audio so its content matches the file extension
+							//(the source type is forced since the file name may not reflect the content)
+							exec('sox --ignore-length -t '.escapeshellarg($source_format).' '.escapeshellarg($recording_file).' -t '.escapeshellarg($recording_extension).' '.escapeshellarg($recording_file_temp));
 						}
-						if (file_exists($recording_path.'/'.$recording_filename_temp)) {
-							recursive_delete($recording_path.'/'.$recording_filename);
-							exec('mv '.escapeshellarg($recording_path.'/'.$recording_filename_temp).' '.escapeshellarg($recording_path.'/'.$recording_filename));
+						else if ($speech_engine == 'openai' && $recording_extension == 'wav') {
+							//fix invalid riff & data header lengths in the generated wave file
+							exec('sox --ignore-length '.escapeshellarg($recording_file).' -t wav '.escapeshellarg($recording_file_temp));
 						}
-						unset($recording_filename_temp);
+						//replace the original with the processed file (file name is unchanged)
+						if (file_exists($recording_file_temp)) {
+							recursive_delete($recording_file);
+							exec('mv '.escapeshellarg($recording_file_temp).' '.escapeshellarg($recording_file));
+						}
+						unset($recording_file_temp);
 					}
+					unset($recording_file, $source_format);
+
 				}
 
 				//audio to text - get the transcription from the audio file
-				if ($transcribe_enabled && empty($recording_message)) {
+				//transcribe on save when the message is empty and the audio file exists
+				if ($transcribe_enabled && isset($transcribe) && empty($recording_message)
+					&& file_exists($recording_path.'/'.$recording_filename)) {
 					$transcribe->audio_path = $recording_path;
 					$transcribe->audio_filename = $recording_filename;
 					$recording_message = $transcribe->transcribe('text');
@@ -270,6 +349,9 @@
 				}
 				if ($speech_enabled || $transcribe_enabled) {
 					$array['recordings'][0]['recording_voice'] = $recording_voice;
+					if ($speed_enabled) {
+						$array['recordings'][0]['recording_speed'] = $recording_speed;
+					}
 					$array['recordings'][0]['recording_message'] = $recording_message;
 				}
 				$array['recordings'][0]['recording_description'] = $recording_description;
@@ -282,7 +364,7 @@
 				message::add($text['message-update']);
 
 				//redirect
-				header("Location: recording_edit.php?id=".$recording_uuid);
+				header("Location: recording_edit.php?id=".$recording_uuid.($query_string ? '&'.$query_string : ''));
 				exit;
 			}
 		}
@@ -292,7 +374,7 @@
 	if (!empty($_GET) && empty($_POST["persistformvar"])) {
 		$recording_uuid = $_GET["id"];
 		$sql = "select recording_name, recording_filename, ";
-		$sql .= "recording_voice, recording_message, recording_description ";
+		$sql .= "recording_voice, recording_speed, recording_message, recording_description ";
 		$sql .= "from v_recordings ";
 		$sql .= "where domain_uuid = :domain_uuid ";
 		$sql .= "and recording_uuid = :recording_uuid ";
@@ -303,6 +385,7 @@
 			$recording_filename = $row["recording_filename"];
 			$recording_name = $row["recording_name"];
 			$recording_voice = $row["recording_voice"];
+			$recording_speed = !empty($row["recording_speed"]) ? $row["recording_speed"] : '1.0';
 			$recording_message = $row["recording_message"];
 			$recording_description = $row["recording_description"];
 		}
@@ -323,7 +406,7 @@
 	echo "<div class='action_bar' id='action_bar'>\n";
 	echo "	<div class='heading'><b>".$text['title-edit']."</b></div>\n";
 	echo "	<div class='actions'>\n";
-	echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$settings->get('theme', 'button_icon_back'),'id'=>'btn_back','link'=>'recordings.php']);
+	echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$settings->get('theme', 'button_icon_back'),'id'=>'btn_back','link'=>'recordings.php'.($query_string ? '?'.$query_string : '')]);
 	if (permission_exists('recording_delete') && !empty($recording_uuid) && is_uuid($recording_uuid)) {
 		echo button::create(['type'=>'button','label'=>$text['button-delete'],'icon'=>$settings->get('theme', 'button_icon_delete'),'name'=>'btn_delete','style'=>'margin-left: 15px;','onclick'=>"modal_open('modal-delete','btn_delete');"]);
 	}
@@ -452,6 +535,25 @@
 		echo "</td>\n";
 		echo "</tr>\n";
 
+		//speed
+		if ($speed_enabled) {
+			echo "<tr>\n";
+			echo "<td class='vncell' valign='top' align='left' nowrap>\n";
+			echo "    ".($text['label-speed'] ?? 'Speed')."\n";
+			echo "</td>\n";
+			echo "<td class='vtable' align='left'>\n";
+			echo "	<select class='formfld' name='recording_speed' style='width: 120px;'>\n";
+			foreach ($speed_options as $speed_value => $speed_label) {
+				$selected = (string)$recording_speed === $speed_value ? "selected='selected'" : '';
+				echo "		<option value='".escape($speed_value)."' $selected>".escape($speed_label)."</option>\n";
+			}
+			echo "	</select>\n";
+			echo "<br />\n";
+			echo ($text['description-speed'] ?? 'Select the speech speed (1.0 is normal).')."\n";
+			echo "</td>\n";
+			echo "</tr>\n";
+		}
+
 		if ($language_enabled) {
 			echo "<tr>\n";
 			echo "<td class='vncell' valign='top' align='left' nowrap>\n";
@@ -486,8 +588,8 @@
 				echo "	<span class='switch'>\n";
 			}
 			echo "	<select class='formfld' id='translate' name='translate'>\n";
-			echo "		<option value='true' ".($translate === true ? "selected='selected'" : null).">".$text['option-true']."</option>\n";
-			echo "		<option value='false' ".($translate === false ? "selected='selected'" : null).">".$text['option-false']."</option>\n";
+			echo "		<option value='true' ".(filter_var($translate ?? null, FILTER_VALIDATE_BOOLEAN) === true ? "selected='selected'" : null).">".$text['option-true']."</option>\n";
+			echo "		<option value='false' ".(filter_var($translate ?? null, FILTER_VALIDATE_BOOLEAN) === false ? "selected='selected'" : null).">".$text['option-false']."</option>\n";
 			echo "	</select>\n";
 			if ($input_toggle_style_switch) {
 				echo "		<span class='slider'></span>\n";
@@ -520,8 +622,8 @@
 				echo "	<span class='switch'>\n";
 			}
 			echo "	<select class='formfld' id='create_recording' name='create_recording'>\n";
-			echo "		<option value='false' ".($create_recording === false ? "selected='selected'" : null).">".$text['option-false']."</option>\n";
-			echo "		<option value='true' ".($create_recording === true ? "selected='selected'" : null).">".$text['option-true']."</option>\n";
+			echo "		<option value='false' ".(filter_var($create_recording ?? null, FILTER_VALIDATE_BOOLEAN) === false ? "selected='selected'" : null).">".$text['option-false']."</option>\n";
+			echo "		<option value='true' ".(filter_var($create_recording ?? null, FILTER_VALIDATE_BOOLEAN) === true ? "selected='selected'" : null).">".$text['option-true']."</option>\n";
 			echo "	</select>\n";
 			if ($input_toggle_style_switch) {
 				echo "		<span class='slider'></span>\n";

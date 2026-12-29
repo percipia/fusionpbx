@@ -18,7 +18,7 @@
 
   The Initial Developer of the Original Code is
   Mark J Crane <markjcrane@fusionpbx.com>
-  Portions created by the Initial Developer are Copyright (C) 2008-2025
+  Portions created by the Initial Developer are Copyright (C) 2008-2026
   the Initial Developer. All Rights Reserved.
 
   Contributor(s):
@@ -96,7 +96,9 @@ if (!function_exists('check_str')) {
 	 * @internal Use parameterized queries
 	 */
 	function check_str($string, $trim = true) {
+		//set global variables
 		global $db_type, $db;
+
 		//when code in db is urlencoded the ' does not need to be modified
 		if ($db_type == "sqlite") {
 			if (function_exists('sqlite_escape_string')) {
@@ -287,6 +289,47 @@ if (!function_exists('is_uuid')) {
 	}
 }
 
+if (!function_exists('is_safe_relative_url')) {
+	/**
+	 * Checks whether a value is a safe, relative, same-origin path that is
+	 * suitable for use as a navigation link (e.g. a "back" button target).
+	 *
+	 * A safe value must be an absolute path within the current origin: it must
+	 * start with "/", must not be a protocol-relative URL (//host), must not
+	 * contain a URI scheme (javascript:, data:, vbscript:, http://, ...), and
+	 * must not contain backslashes or control characters that could be used to
+	 * obfuscate the scheme.
+	 *
+	 * @param string $url The value to validate.
+	 *
+	 * @return bool True if the value is a safe relative path, false otherwise.
+	 */
+	function is_safe_relative_url(string $url): bool {
+		$url = trim($url);
+		// must be an absolute path within the same origin
+		if ($url === '' || $url[0] !== '/') {
+			return false;
+		}
+		// reject control characters (e.g. tab/newline used to obfuscate a scheme)
+		if (preg_match('/[\x00-\x20\x7F]/', $url)) {
+			return false;
+		}
+		// reject protocol-relative URLs that point to an external origin
+		if (strncmp(strtolower($url), '//', 2) === 0) {
+			return false;
+		}
+		// reject anything with a URI scheme (e.g. javascript:, data:, http://)
+		if (preg_match('/^[a-z][a-z0-9+.\-]*:/i', $url)) {
+			return false;
+		}
+		// reject backslashes (some browsers treat them as path separators)
+		if (strpos($url, '\\') !== false) {
+			return false;
+		}
+		return true;
+	}
+}
+
 if (!function_exists('is_xml')) {
 	/**
 	 * Checks if the given string is a well-formed XML.
@@ -346,10 +389,12 @@ if (!function_exists('recursive_delete')) {
 	/**
 	 * Safely deletes a directory and all its contents recursively
 	 *
-	 * @param string $path The path to the directory to delete
+	 * @param string $path  The path to the directory to delete
+	 * @param int    $depth The current depth of recursion (used internally)
+	 *
 	 * @return bool True on success, false on failure
 	 */
-	function recursive_delete($path) {
+	function recursive_delete($path, int $depth = 0): bool {
 		// Verify the path exists and is a directory
 		if (!file_exists($path) || !is_dir($path)) {
 			return false;
@@ -358,8 +403,8 @@ if (!function_exists('recursive_delete')) {
 		// Prepare the directory handle
 		$handle = opendir($path);
 
-		// No handle, send a return
-		if (!$handle) return;
+		// No handle, send a false return to indicate failure
+		if (!$handle) return false;
 
 		// Loop through all files and subdirectories
 		while (false !== ($file = readdir($handle))) {
@@ -373,7 +418,8 @@ if (!function_exists('recursive_delete')) {
 
 			// If this is a directory, recursively delete it
 			if (is_dir($full_path)) {
-				if (!recursive_delete($full_path)) {
+				if (!recursive_delete($full_path, ++$depth)) {
+					// If the recursive delete fails, close the directory handle and return false to indicate failure
 					closedir($handle);
 					return false;
 				}
@@ -381,6 +427,7 @@ if (!function_exists('recursive_delete')) {
 			else {
 				// If this is a file, delete it
 				if (!unlink($full_path)) {
+					// If the file cannot be deleted, close the directory handle and return false to indicate failure
 					closedir($handle);
 					return false;
 				}
@@ -390,8 +437,8 @@ if (!function_exists('recursive_delete')) {
 		// Close the directory handle
 		closedir($handle);
 
-		// Remove the now-empty directory
-		return rmdir($path);
+		// Remove the now-empty directory only when depth is greater than 0 to prevent deletion of the original path
+		return $depth > 0 ? rmdir($path) : true;
 	}
 }
 
@@ -419,6 +466,29 @@ if (!function_exists('if_group')) {
 
 		//return the result
 		return $result;
+	}
+}
+
+//check if a setting category may be copied to the session
+if (!function_exists('setting_category_allowed')) {
+	/**
+	 * Default, domain and user settings are copied to $_SESSION[category]. Refuse the names that
+	 * the application uses to hold the identity and the permissions of the signed in user.
+	 *
+	 * @param string $category The setting category.
+	 *
+	 * @return bool False when the category is reserved for the session state.
+	 */
+	function setting_category_allowed($category): bool {
+		$reserved = [
+			'permissions', 'groups', 'user', 'authorized',
+			'user_uuid', 'user_hash', 'domain_uuid', 'domain_name',
+			'domain_parent_uuid', 'previous_domain_uuid', 'context',
+			'session', 'settings', 'tokens', 'redirect_path',
+			'valid_reset', 'valid_username', 'valid_domain', 'valid_email',
+			'domains', 'tmp', 'file', 'back',
+		];
+		return !in_array(strtolower(trim((string)$category)), $reserved, true);
 	}
 }
 
@@ -617,76 +687,87 @@ if (!function_exists('th_order_by')) {
 	/**
 	 * Generates the HTML for a table header cell with ordering functionality.
 	 *
-	 * @param string $field_name      The name of the field used for ordering.
-	 * @param string $column_title    The title to display in the column header.
-	 * @param string|null $order_by        The current order by field.
-	 * @param string|null $order           The current sorting direction ('asc' or 'desc'). Default is 'asc'.
-	 * @param string|null $app_uuid        Optional application UUID parameter. Default is an empty string.
-	 * @param string|null $css             Optional CSS classes for the table header cell. Default is an empty string.
-	 * @param string|null $http_get_params Optional additional HTTP GET parameters to include in the ordering URL. Default is an empty string.
-	 * @param string|null $description     Optional description text to be included in the title attribute of the column header link. Default is an empty string.
+	 * @param string       $field_name      The name of the field used for ordering.
+	 * @param string       $column_title    The title to display in the column header.
+	 * @param string|null  $order_by        The current order by field.
+	 * @param string|null  $order           The current sorting direction ('asc' or 'desc'). Default is 'asc'.
+	 * @param string|null  $app_uuid        Optional application UUID parameter. Default is an empty string.
+	 * @param string|null  $css             Optional CSS classes for the table header cell. Default is an empty string.
+	 * @param string|array $http_get_params Optional additional HTTP GET parameters to include in the ordering URL. Default is an empty array.
+	 * @param string|null  $description     Optional description text to be included in the title attribute of the column header link. Default is an empty string.
 	 *
 	 * @return string The generated HTML for the table header cell with ordering functionality.
 	 */
-	function th_order_by(string $field_name, string $column_title, ?string $order_by, ?string $order, ?string $app_uuid = '', ?string $css = '', ?string $http_get_params = '', ?string $description = ''): string {
+	function th_order_by(string $field_name, string $column_title, ?string $order_by, ?string $order = '', ?string $app_uuid = '', ?string $css = '', $http_get_params = [], ?string $description = ''): string {
 		global $text;
 		if (is_uuid($app_uuid) > 0) {
 			$app_uuid = "&app_uuid=" . urlencode($app_uuid);
-		} // accommodate the need to pass app_uuid where necessary (inbound/outbound routes lists)
+		} // Accommodate the need to pass app_uuid where necessary (inbound/outbound routes lists)
 
+		// Sanitize field_name
 		$field_name = preg_replace("#[^a-zA-Z0-9_]#", "", $field_name);
-		$field_value = preg_replace("#[^a-zA-Z0-9_]#", "", $field_value ?? '');
 
+		// Sanitize the parameters
 		$sanitized_parameters = '';
+		$has_order_by = false;
 		if (!empty($http_get_params)) {
-			$parameters = explode('&', $http_get_params);
-			if (is_array($parameters)) {
-				foreach ($parameters as $parameter) {
-					if (substr_count($parameter, '=') != 0) {
-						$array = explode('=', $parameter);
-						$key = preg_replace('#[^a-zA-Z0-9_\-]#', '', $array['0']);
-						$value = urldecode($array['1']);
-						if ($key == 'order_by' && !empty($value)) {
-							//validate order by
-							$sanitized_parameters .= "&order_by=" . preg_replace('#[^a-zA-Z0-9_\-]#', '', $value);
-						} else if ($key == 'order' && !empty($value)) {
-							//validate order
-							switch ($value) {
-								case 'asc':
-									$sanitized_parameters .= "&order=asc";
-									break;
-								case 'desc':
-									$sanitized_parameters .= "&order=desc";
-									break;
-							}
-						} else if (!empty($value) && is_numeric($value)) {
-							$sanitized_parameters .= "&" . $key . "=" . $value;
-						} else {
-							$sanitized_parameters .= "&" . $key . "=" . urlencode($value);
-						}
+			$params = $http_get_params;
+
+			if (is_string($params)) {
+				parse_str($http_get_params, $params);
+			}
+
+			foreach ($params as $key => $value) {
+				if ($key == 'order_by' && !empty($value)) {
+					$has_order_by = true;
+					// Validate order by
+					$order_by = preg_replace('#[^a-zA-Z0-9_\-]#', '', $value);
+				} else if ($key == 'order' && !empty($value)) {
+					$has_order_by = true;
+					// Validate order
+					if (in_array(strtolower($value), ['asc', 'desc'])) {
+						$order = strtolower($value);
 					}
+				} else {
+					$sanitized_parameters .= "&" . preg_replace('#[^a-zA-Z0-9_\-]#', '', $key) . "=" . urlencode($value);
 				}
 			}
 		}
 
-		$html = "<th " . $css . " nowrap='nowrap'>";
-		$description = empty($description) ? '' : $description . ', ';
-		if (empty($order_by)) {
-			$order = 'asc';
+		// Default order to asc on first call and when order_by changes
+		if (empty($order_by) || $order_by !== $field_name) {
+			$next_order = 'asc';
 		}
-		if ($order_by == $field_name) {
-			if ($order == "asc") {
-				$description .= $text['label-order'] . ' ' . $text['label-descending'];
-				$html .= "<a href='?order_by=" . urlencode($field_name) . "&order=desc" . $app_uuid . $sanitized_parameters . "' title=\"" . escape($description) . "\">" . escape($column_title) . "</a>";
+		else {
+			// Toggle order direction
+			$next_order = ($order == 'asc') ? 'desc' : 'asc';
+		}
+
+		// Build the URL
+		$url_params = "?order_by=" . urlencode($field_name) . "&order=" . $next_order . $app_uuid . $sanitized_parameters;
+		if ($order_by === $field_name) {
+			if ($next_order == "asc") {
+				$description .= ', ' . $text['label-order'] . ' ' . $text['label-descending'];
 			} else {
-				$description .= $text['label-order'] . ' ' . $text['label-ascending'];
-				$html .= "<a href='?order_by=" . urlencode($field_name) . "&order=asc" . $app_uuid . $sanitized_parameters . "' title=\"" . escape($description) . "\">" . escape($column_title) . "</a>";
+				$description .= ', ' . $text['label-order'] . ' ' . $text['label-ascending'];
 			}
-		} else {
-			$description .= $text['label-order'] . ' ' . $text['label-ascending'];
-			$html .= "<a href='?order_by=" . urlencode($field_name) . "&order=asc" . $app_uuid . $sanitized_parameters . "' title=\"" . escape($description) . "\">" . escape($column_title) . "</a>";
 		}
-		$html .= "</th>";
+
+		// Build the HTML
+		$sort = $order_by === $field_name ? " aria-sort='" . ($order == "desc" ? 'descending' : 'ascending') . "'" : '';
+		$html = "<th $css nowrap='nowrap' scope='col'$sort>\n";
+		if (!empty($description)) {
+			$html .= "	<a href='$url_params' title=\"" . escape(trim($description, ', ')) . "\">" . escape($column_title) . "\n";
+		} else {
+			$html .= "	<a href='$url_params'>" . escape($column_title) . "\n";
+		}
+		if ($has_order_by && $order_by === $field_name && $order == "desc") {
+			$html .= "		<i class='fa-solid fa-sort-down' style='position: absolute; padding: 0 0 6px 6px;' aria-hidden='true'></i>\n";
+		} else if ($has_order_by && $order_by === $field_name) {
+			$html .= "		<i class='fa-solid fa-sort-up' style='position: absolute; padding: 6px 0 0 6px;' aria-hidden='true'></i>\n";
+		}
+		$html .= "	</a>\n";
+		$html .= "</th>\n";
 		return $html;
 	}
 }
@@ -1010,7 +1091,7 @@ if (!function_exists('user_add')) {
  *
  * @return bool True if the module is running, false otherwise or if not connected to FreeSwitch.
  */
-function switch_module_is_running($mod, event_socket $esl = null): bool {
+function switch_module_is_running($mod, ?event_socket $esl = null): bool {
 	//if the object does not exist create it
 	if ($esl === null) {
 		$esl = event_socket::create();
@@ -1079,15 +1160,16 @@ function format_string(string $format, string $data): string {
 /**
  * Formats a given phone number based on user-defined formats stored in session.
  *
- * @param string $phone_number The phone number to format.
+ * @param string|null $phone_number The phone number to format.
  *
- * @return string The formatted phone number if the input matches any defined format, otherwise the original input.
+ * @return string|null The formatted phone number if the input matches any defined format, otherwise the original input.
  */
-function format_phone(string $phone_number): string {
+function format_phone(?string $phone_number): ?string {
+	global $settings;
 	if (is_numeric(trim($phone_number ?? '', ' +'))) {
-		if (isset($_SESSION["format"]["phone"])) {
+		if (!empty($settings->get('format', 'phone'))) {
 			$phone_number = trim($phone_number, ' +');
-			foreach ($_SESSION["format"]["phone"] as $format) {
+			foreach ($settings->get('format', 'phone') as $format) {
 				$format_count = substr_count($format, 'x');
 				$format_count = $format_count + substr_count($format, 'R');
 				$format_count = $format_count + substr_count($format, 'r');
@@ -2208,30 +2290,51 @@ if (!function_exists('key_press')) {
 		//check for element exceptions
 		if (is_array($exceptions)) {
 			if (sizeof($exceptions) > 0) {
-				$exceptions = "!$(e.target).is('" . implode(',', $exceptions) . "') && ";
+				$exceptions = "!(e.target.matches && e.target.matches('" . implode(',', $exceptions) . "')) && ";
 			}
 		}
-		//quote if selector is id or class
-		$subject = ($subject != 'window' && $subject != 'document') ? "'" . $subject . "'" : $subject;
+		//resolve the target (id, class, or the special keywords window and document)
+		$is_special_target = ($subject == 'window' || $subject == 'document');
 		//output script
 		echo "\n\n\n";
 		if ($script_wrapper) {
 			echo "<script language='JavaScript' type='text/javascript'>\n";
 		}
-		echo "	$(" . $subject . ").on('" . $direction . "', function(e) {\n";
-		echo "		if (" . $exceptions . $key_code . ") {\n";
-		if (!empty($prompt)) {
-			$action = (!empty($action)) ? $action : "alert('" . $key . "');";
-			echo "			if (confirm('" . $prompt . "')) {\n";
-			echo "				e.preventDefault();\n";
-			echo "				" . $action . "\n";
-			echo "			}\n";
-		} else {
-			echo "			e.preventDefault();\n";
-			echo "			" . $action . "\n";
+		if ($is_special_target) {
+			echo "	" . $subject . ".addEventListener('" . $direction . "', function(e) {\n";
+			echo "		if (" . $exceptions . $key_code . ") {\n";
+			if (!empty($prompt)) {
+				$action = (!empty($action)) ? $action : "alert('" . $key . "');";
+				echo "			if (confirm('" . $prompt . "')) {\n";
+				echo "				e.preventDefault();\n";
+				echo "				" . $action . "\n";
+				echo "			}\n";
+			} else {
+				echo "			e.preventDefault();\n";
+				echo "			" . $action . "\n";
+			}
+			echo "		}\n";
+			echo "	});\n";
 		}
-		echo "		}\n";
-		echo "	});\n";
+		else {
+			echo "	var key_press_elements = document.querySelectorAll('" . $subject . "');\n";
+			echo "	for (var key_press_i = 0; key_press_i < key_press_elements.length; key_press_i++) {\n";
+			echo "		key_press_elements[key_press_i].addEventListener('" . $direction . "', function(e) {\n";
+			echo "			if (" . $exceptions . $key_code . ") {\n";
+			if (!empty($prompt)) {
+				$action = (!empty($action)) ? $action : "alert('" . $key . "');";
+				echo "				if (confirm('" . $prompt . "')) {\n";
+				echo "					e.preventDefault();\n";
+				echo "					" . $action . "\n";
+				echo "				}\n";
+			} else {
+				echo "				e.preventDefault();\n";
+				echo "				" . $action . "\n";
+			}
+			echo "			}\n";
+			echo "		});\n";
+			echo "	}\n";
+		}
 		if ($script_wrapper) {
 			echo "</script>\n";
 		}
@@ -2575,20 +2678,20 @@ function event_socket_mkdir($dir) {
 
 /**
 * Escape the user data
-* <p>Escapes all characters that have HTML character entity
+* <p>Escapes & " ' < and > characters</p>
 * @param string $string the value to escape
 * @return string
-* @link https://www.php.net/htmlentities
+* @link https://www.php.net/htmlspecialchars
 */
 function escape($string) {
 	if (is_string($string)) {
-		return htmlentities($string, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+		return htmlspecialchars($string, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 	} elseif (is_numeric($string)) {
 		return $string;
 	} else {
 		$string = (array) $string;
 		if (isset($string[0])) {
-			return htmlentities($string[0], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+			return htmlspecialchars($string[0], ENT_QUOTES | ENT_HTML5, 'UTF-8');
 		}
 	}
 	return false;
@@ -2602,7 +2705,7 @@ function escape($string) {
 * @link https://www.php.net/htmlspecialchars
 */
 function escape_textarea($string) {
-	return htmlspecialchars($string, ENT_QUOTES, 'UTF-8');
+	return htmlspecialchars($string ?? '', ENT_QUOTES, 'UTF-8');
 }
 
 //output pre-formatted array keys and values
@@ -2825,7 +2928,7 @@ if (!function_exists('byte_convert')) {
 			$bytes = $bytes / $step;
 			$i++;
 		}
-		return round($bytes, $precision) . ' ' . $units[$i];
+		return round($bytes ?? 0, $precision) . ' ' . $units[$i];
 	}
 }
 
@@ -2895,6 +2998,46 @@ if (!function_exists('array_key_first')) {
 			return $key;
 		}
 		return NULL;
+	}
+}
+
+// Define function array_diff_deep to return the difference between arrays
+if (!function_exists('array_diff_deep')) {
+	function array_diff_deep($array1, $array2) {
+		// Guard clause: Handle non-array inputs safely
+		if (!is_array($array1) || !is_array($array2)) {
+			return ($array1 !== $array2) ? ['old' => $array1, 'new' => $array2] : [];
+		}
+
+		// Initialize the diff array
+		$diff = [];
+
+		// Compare keys in array1 against array2
+		foreach ($array1 as $key => $value) {
+			// Defensive check ensures array_key_exists only receives an array (PHP 8+ safe)
+			if (!is_array($array2) || !array_key_exists($key, $array2)) {
+				$diff[$key] = ['removed' => $value];
+			}
+			elseif (is_array($value) && is_array($array2[$key])) {
+				// Recurse only when both sides are arrays
+				$sub_diff = array_diff_deep($value, $array2[$key]);
+				if ($sub_diff !== []) {
+					$diff[$key] = $sub_diff;
+				}
+			}
+			elseif ($value !== $array2[$key]) {
+				$diff[$key] = ['old' => $value, 'new' => $array2[$key]];
+			}
+		}
+
+		// Compare keys in array2 against array1 (find added keys)
+		foreach ($array2 as $key => $value) {
+			if (!is_array($array1) || !array_key_exists($key, $array1)) {
+				$diff[$key] = ['added' => $value];
+			}
+		}
+
+		return $diff;
 	}
 }
 
@@ -3315,5 +3458,25 @@ if (!function_exists('mb_convert_encoding')) {
 		}
 
 		return $result;
+	}
+}
+
+/**
+ * Returns the label cell CSS class based on whether the given field is required.
+ *
+ * If the field is present in the required fields list (e.g. extension/required),
+ * the class "vncellreq" is returned; otherwise, the default "vncell" class is used.
+ *
+ * @param string   $field          The field name to check.
+ * @param string[] $required_fields Array of field names considered required.
+ *
+ * @return string "vncellreq" if the field is required, "vncell" otherwise.
+ */
+if (!function_exists('required_field_vncell_class')) {
+	function required_field_vncell_class(string $field, $required_fields): string {
+		if (is_array($required_fields) && in_array($field, $required_fields, true)) {
+			return "vncellreq";
+		}
+		return "vncell";
 	}
 }

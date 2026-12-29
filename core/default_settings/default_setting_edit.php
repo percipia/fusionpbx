@@ -17,7 +17,7 @@
 
  The Initial Developer of the Original Code is
  Mark J Crane <markjcrane@fusionpbx.com>
- Portions created by the Initial Developer are Copyright (C) 2008-2025
+ Portions created by the Initial Developer are Copyright (C) 2008-2026
  the Initial Developer. All Rights Reserved.
 
  Contributor(s):
@@ -46,7 +46,6 @@
 	$default_setting_order = '';
 	$default_setting_enabled = true;
 	$default_setting_description = '';
-	$search = '';
 
 //action add or update
 	if (!empty($_REQUEST["id"]) && is_uuid($_REQUEST["id"])) {
@@ -57,39 +56,44 @@
 		$action = "add";
 	}
 
-//get the search variable
-	if (!empty($_REQUEST['search'])) {
-		$search = $_REQUEST['search'] ?? '';
-	}
-
 //get http post variables and set them to php variables
 	if (!empty($_REQUEST)) {
 		$default_setting_category = strtolower($_REQUEST["default_setting_category"] ?? '');
 		$default_setting_subcategory = strtolower($_POST["default_setting_subcategory"] ?? '');
 		$default_setting_name = strtolower($_POST["default_setting_name"] ?? '');
-		$default_setting_value = $_POST["default_setting_value"] ?? '';
+		$default_setting_value = is_string($_POST["default_setting_value"] ?? null) ? $_POST["default_setting_value"] : '';
 		$default_setting_order = $_POST["default_setting_order"] ?? '';
 		$default_setting_enabled = $_POST["default_setting_enabled"] ?? true;
 		$default_setting_description = $_POST["default_setting_description"] ?? '';
 	}
 
-//sanitize the variables
-	if (!empty($search)) {
-		$search = preg_replace('#[^a-zA-Z0-9_\-\. ]#', '', $search);
-	}
-	if (!empty($domain_setting_category)) {
-		$default_setting_category = preg_replace('#[^a-zA-Z0-9_\-\. ]#', '', $default_setting_category);
-	}
+// Set variables from http GET parameters
+	$order_by = preg_replace('#[^a-zA-Z0-9_\-]#', '', $_GET['order_by'] ?? '');
+	$order = ($_GET['order'] ?? '') === 'desc' ? 'desc' : 'asc';
+	$search = $_GET['search'] ?? '';
+	$show = $_GET['show'] ?? '';
 
-//build the query string
-	$query_string = '';
+//sanitize the variables
+	$default_setting_category = preg_replace('#[^a-zA-Z0-9_\-\.]#', '', $default_setting_category);
+
+// Build the query string
+	$url_params = [];
+	if (!empty($_GET['order_by'])) {
+		$url_params['order_by'] = $order_by;
+	}
+	if (!empty($_GET['order'])) {
+		$url_params['order'] = $order;
+	}
 	if (!empty($search)) {
-		$query_string .= 'search='.urlencode($search);
+		$url_params['search'] = $search;
 	}
-	if ($default_setting_category != '') {
-		if ($query_string == '') { $query_string = ''; } else { $query_string .= '&'; }
-		$query_string .= 'default_setting_category='.urlencode($default_setting_category);
+	if (!empty($show) && $show == 'all' && permission_exists('stream_all')) {
+		$url_params['show'] = $show;
 	}
+	if (!empty($default_setting_category)) {
+		$url_params['default_setting_category'] = $default_setting_category;
+	}
+	$query_string = http_build_query($url_params);
 
 //process the http post
 	if (!empty($_POST) && (empty($_POST["persistformvar"]) || $_POST["persistformvar"] != "true")) {
@@ -106,7 +110,7 @@
 			$token = new token;
 			if (!$token->validate($_SERVER['PHP_SELF'])) {
 				message::add($text['message-invalid_token'],'negative');
-				header('Location: default_settings.php?'.$query_string);
+				header('Location: default_settings.php'.($query_string ? '?'.$query_string : ''));
 				exit;
 			}
 
@@ -117,6 +121,8 @@
 			if (empty($default_setting_name)) { $msg .= $text['message-required'].$text['label-type']."<br>\n"; }
 			//if (empty($default_setting_value)) { $msg .= $text['message-required'].$text['label-value']."<br>\n"; }
 			if (empty($default_setting_order)) { $msg .= $text['message-required'].$text['label-order']."<br>\n"; }
+			//validate the time zone against the list of supported identifiers
+			if ($default_setting_category == "domain" && $default_setting_subcategory == "time_zone" && !empty($default_setting_value) && !in_array($default_setting_value, DateTimeZone::listIdentifiers(), true)) { $msg .= $text['message-time_zone_invalid']."<br>\n"; }
 			//if (empty($default_setting_enabled)) { $msg .= $text['message-required'].$text['label-enabled']."<br>\n"; }
 			//if (empty($default_setting_description)) { $msg .= $text['message-required'].$text['label-description']."<br>\n"; }
 			if (!empty($msg) && empty($_POST["persistformvar"])) {
@@ -138,7 +144,7 @@
 				$default_setting_order = ($default_setting_order != '') ? $default_setting_order : 'null';
 
 				//update switch timezone variables
-				if ($default_setting_category == "domain" && $default_setting_subcategory == "time_zone" && $default_setting_name == "name" ) {
+				if ($default_setting_category == "domain" && $default_setting_subcategory == "time_zone") {
 					//get the dialplan_uuid
 						$sql = "select dialplan_uuid from v_dialplans ";
 						$sql .= "where app_uuid = 'd49ee3bd-5085-4619-a2f9-2b62c8c461c5' ";
@@ -246,13 +252,13 @@
 		$parameters['default_setting_uuid'] = $default_setting_uuid;
 		$row = $database->select($sql, $parameters, 'row');
 		if (is_array($row) && sizeof($row) != 0) {
-			$default_setting_category = $row["default_setting_category"];
-			$default_setting_subcategory = $row["default_setting_subcategory"];
-			$default_setting_name = $row["default_setting_name"];
-			$default_setting_value = $row["default_setting_value"];
-			$default_setting_order = $row["default_setting_order"];
-			$default_setting_enabled = $row["default_setting_enabled"];
-			$default_setting_description = $row["default_setting_description"];
+			$default_setting_category = $row["default_setting_category"] ?? '';
+			$default_setting_subcategory = $row["default_setting_subcategory"] ?? '';
+			$default_setting_name = $row["default_setting_name"] ?? '';
+			$default_setting_value = $row["default_setting_value"] ?? '';
+			$default_setting_order = $row["default_setting_order"] ?? '';
+			$default_setting_enabled = $row["default_setting_enabled"] ?? true;
+			$default_setting_description = $row["default_setting_description"] ?? '';
 		}
 		unset($sql, $parameters);
 	}
@@ -283,7 +289,7 @@
 	}
 	echo "	</div>\n";
 	echo "	<div class='actions'>\n";
-	echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$settings->get('theme', 'button_icon_back'),'id'=>'btn_back','style'=>'margin-right: 15px;','link'=>'default_settings.php?'.$query_string]);
+	echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$settings->get('theme', 'button_icon_back'),'id'=>'btn_back','style'=>'margin-right: 15px;','link'=>'default_settings.php'.($query_string ? '?'.$query_string : '')]);
 	echo button::create(['type'=>'button','label'=>$text['button-save'],'icon'=>$settings->get('theme', 'button_icon_save'),'id'=>'btn_save','onclick'=>'submit_form();']);
 	echo "	</div>\n";
 	echo "	<div style='clear: both;'></div>\n";
@@ -327,7 +333,7 @@
 	echo "	".$text['label-type']."\n";
 	echo "</td>\n";
 	echo "<td class='vtable' align='left'>\n";
-	$setting_types = ['Array','Boolean','Code','Dir','Name','Numeric','Text','UUID'];
+	$setting_types = ['Array','Boolean','Code','Dir','Numeric','Text','UUID'];
 	echo "	<select class='formfld' id='default_setting_name' name='default_setting_name' required='required'>\n";
 	echo "		<option value=''></option>\n";
 	foreach ($setting_types as $setting_type) {
@@ -394,7 +400,7 @@
 		unset($sql, $sub_result, $sub_row, $selected);
 		echo "		</select>\n";
 	}
-	elseif ($category == "domain" && $subcategory == "template" && $name == "name" ) {
+	elseif ($category == "domain" && $subcategory == "template") {
 		echo "		<select class='formfld' id='default_setting_value' name='default_setting_value' style=''>\n";
 		//add all the themes to the list
 		$theme_dir = dirname(__DIR__, 2).'/themes';
@@ -466,8 +472,8 @@
 		}
 		echo "    </select>\n";
 	}
-	elseif ($category == "domain" && $subcategory == "time_zone" && $name == "name" ) {
-		echo "		<select class='formfld' id='default_setting_value' name='default_setting_value' style=''>\n";
+	elseif ($category == "domain" && $subcategory == "time_zone") {
+		echo "		<select class='formfld searchable_select' id='default_setting_value' name='default_setting_value' style=''>\n";
 		//$list = DateTimeZone::listAbbreviations();
 		$time_zone_identifiers = DateTimeZone::listIdentifiers();
 		$previous_category = '';
@@ -512,22 +518,16 @@
 		echo "    	<option value='12h' ".(($default_setting_value == "12h") ? "selected='selected'" : null).">".$text['label-12-hour']."</option>\n";
 		echo "	</select>\n";
 	}
-	elseif ($category == "domain" && $subcategory == "setting_value_input_type" && $name == "text" ) {
-		echo "	<select class='formfld' id='default_setting_value' name='default_setting_value'>\n";
-		echo "    	<option value='input'>Input</option>\n";
-		echo "    	<option value='textarea' ".($default_setting_value == "textarea" ? "selected='selected'" : null).">TextArea</option>\n";
-		echo "	</select>\n";
-	}
 	elseif ($subcategory == 'password' || (substr_count($subcategory, '_password') > 0 && $subcategory != 'input_text_font_password') || $category == "login" && $subcategory == "password_reset_key" && $name == "text") {
 		echo "	<input class='formfld password' type='password' id='default_setting_value' name='default_setting_value' onmouseover=\"this.type='text';\" onfocus=\"this.type='text';\" onmouseout=\"if (!$(this).is(':focus')) { this.type='password'; }\" onblur=\"this.type='password';\" maxlength='255' value=\"".escape($default_setting_value)."\">\n";
 	}
-	elseif (substr_count($subcategory, "_color") > 0 && ($name == "text" || $name == 'array')) {
+	elseif ((substr_count($subcategory, "_color") > 0 || str_starts_with($default_setting_value ?? '', "rgb") || str_starts_with($default_setting_value ?? '', "#")) && ($name == "text" || $name == 'array')) {
 		echo "	<input type='text' class='formfld colorpicker' id='default_setting_value' name='default_setting_value' value=\"".escape($default_setting_value)."\">\n";
 	}
 	elseif ($category == "theme" && substr_count($subcategory, "_font") > 0 && $name == "text") {
 		$default_setting_value = str_replace('"', "'", $default_setting_value);
 		if ($fonts = get_available_fonts('alpha')) {
-			echo "	<select class='formfld' id='sel_default_setting_value' onchange=\"if (this.selectedIndex == $('select#sel_default_setting_value option').length - 1) { $('#txt_default_setting_value').val('').fadeIn('fast'); $('#txt_default_setting_value').trigger('focus'); } else { $('#txt_default_setting_value').fadeOut('fast', function(){ $('#txt_default_setting_value').val($('#sel_default_setting_value').val()) }); } \">\n";
+			echo "	<select class='formfld' id='sel_default_setting_value' onchange=\"ui_helpers.setting_value_toggle(this, 'txt_default_setting_value');\">\n";
 			echo "		<option value=''></option>\n";
 			echo "		<optgroup label='".$text['label-web_fonts']."'>\n";
 			$option_found = false;
@@ -539,7 +539,7 @@
 				else {
 					unset($selected);
 				}
-				echo "		<option value='".$font."' ".$selected.">".$font."</option>\n";
+				echo "		<option value='".escape($font)."' ".$selected.">".escape($font)."</option>\n";
 			}
 			echo "		</optgroup>\n";
 			echo "		<option value='' disabled='disabled'></option>\n";
@@ -548,7 +548,7 @@
 			echo "	<input type='text' class='formfld' ".(($default_setting_value == '' || $option_found) ? "style='display: none;'" : null)." id='txt_default_setting_value' name='default_setting_value' value=\"".escape($default_setting_value)."\">\n";
 		}
 		else {
-			echo "	<input type='text' class='formfld' id='default_setting_value' name='default_setting_value' value=\"".$default_setting_value."\">\n";
+			echo "	<input type='text' class='formfld' id='default_setting_value' name='default_setting_value' value=\"".escape($default_setting_value)."\">\n";
 		}
 	}
 	elseif ($category == "fax" && $subcategory == "page_size" && $name == "text" ) {
@@ -586,13 +586,13 @@
 	elseif ($category == "message" && $subcategory == "display_last" && $name == "text") {
 		$array = explode(' ',$default_setting_value);
 		if (!is_numeric($array[0])) { $array[1] = $array[0]; $array[0] = ''; }
-		echo "	<input type='text' class='formfld' id='default_setting_value_1' value=\"".$array[0]."\" onchange=\"$('#default_setting_value').val($('#default_setting_value_1').val() + ' ' + $('#default_setting_value_2 option:selected').val());\">\n";
-		echo "	<select class='formfld' id='default_setting_value_2' onchange=\"$('#default_setting_value').val($('#default_setting_value_1').val() + ' ' + $('#default_setting_value_2 option:selected').val());\">\n";
+		echo "	<input type='text' class='formfld' id='default_setting_value_1' value=\"".escape($array[0])."\" onchange=\"document.getElementById('default_setting_value').value = document.getElementById('default_setting_value_1').value + ' ' + document.getElementById('default_setting_value_2').value;\">\n";
+		echo "	<select class='formfld' id='default_setting_value_2' onchange=\"document.getElementById('default_setting_value').value = document.getElementById('default_setting_value_1').value + ' ' + document.getElementById('default_setting_value_2').value;\">\n";
 		echo "		<option value='hours' ".($array[1] == "hours" ? "selected='selected'" : null).">".$text['label-hours']."</option>\n";
 		echo "		<option value='days' ".($array[1] == "days" ? "selected='selected'" : null).">".$text['label-days']."</option>\n";
 		echo "		<option value='messages' ".($array[1] == "messages" ? "selected='selected'" : null).">".$text['label-messages']."</option>\n";
 		echo "	</select>\n";
-		echo "	<input type='hidden' id='default_setting_value' name='default_setting_value' value=\"".$default_setting_value."\">\n";
+		echo "	<input type='hidden' id='default_setting_value' name='default_setting_value' value=\"".escape($default_setting_value)."\">\n";
 		unset($array);
 	}
 	elseif ($category == "theme" && $subcategory == "domain_visible" && $name == "text" ) {
@@ -625,7 +625,7 @@
 		echo "    </select>\n";
 	}
 	elseif ($category == "theme" && $subcategory == "custom_css_code" && $name == "text" ) {
-		echo "	<textarea class='formfld' style='min-width: 100%; height: 300px; font-family: courier, monospace; overflow: auto; resize: vertical' id='default_setting_value' name='default_setting_value' wrap='off'>".escape($default_setting_value)."</textarea>\n";
+		echo "	<textarea class='formfld' style='min-width: 100%; height: 300px; font-family: courier, monospace; overflow: auto; resize: vertical' id='default_setting_value' name='default_setting_value' wrap='off'>".escape_textarea($default_setting_value)."</textarea>\n";
 	}
 	elseif ($category == "theme" && $subcategory == "button_icons" && $name == "text" ) {
 		echo "    <select class='formfld' id='default_setting_value' name='default_setting_value'>\n";
@@ -721,7 +721,7 @@
 		echo "	</select>\n";
 	}
 	elseif (is_json($default_setting_value)) {
-		echo "	<textarea class='formfld' style='width: 100%; height: 80px; font-family: courier, monospace; overflow: auto;' id='default_setting_value' name='default_setting_value' wrap='off'>".escape($default_setting_value)."</textarea>\n";
+		echo "	<textarea class='formfld' style='width: 100%; height: 80px; font-family: courier, monospace; overflow: auto;' id='default_setting_value' name='default_setting_value' wrap='off'>".escape_textarea($default_setting_value)."</textarea>\n";
 	}
 	elseif ($name == "boolean") {
 		echo "	<select class='formfld' id='default_setting_value' name='default_setting_value'>\n";
@@ -736,8 +736,16 @@
 		echo "	</select>\n";
 	}
 	else {
-		if (!empty($_SESSION['domain']['setting_value_input_type']) && $settings->get('domain', 'setting_value_input_type') == 'textarea') {
-			echo "	<textarea class='formfld' style='width: 185px; height: 80px;' id='default_setting_value' name='default_setting_value'>".($default_setting_value ?? '')."</textarea>\n";
+		if (strlen($default_setting_value) > 25) {
+			echo "	<textarea class='formfld' style='width: 185px; height: auto; max-height: 300px;' id='default_setting_value' name='default_setting_value'>".escape_textarea($default_setting_value ?? '')."</textarea>\n";
+
+			echo "	<script>\n";
+			echo "	document.addEventListener('DOMContentLoaded', () => {\n";
+			echo "		let textarea = document.getElementById('default_setting_value');\n";
+			echo "		textarea.style.height = 'auto';\n";
+			echo "		textarea.style.height = textarea.scrollHeight + 'px';\n";
+			echo "	});\n";
+			echo "	</script>\n";
 		}
 		else {
 			echo "	<input class='formfld' type='text' id='default_setting_value' name='default_setting_value' value=\"".escape($default_setting_value ?? '')."\">\n";
@@ -809,7 +817,7 @@
 	echo "	".$text['label-description']."\n";
 	echo "</td>\n";
 	echo "<td class='vtable' align='left'>\n";
-	echo "	<textarea class='formfld' style='width: 185px; height: 80px;' name='default_setting_description'>".escape($default_setting_description)."</textarea>\n";
+	echo "	<textarea class='formfld' style='width: 185px; height: 80px;' name='default_setting_description'>".escape_textarea($default_setting_description)."</textarea>\n";
 	echo "	<br />\n";
 	echo $text['description-description']."\n";
 	echo "</td>\n";
@@ -832,17 +840,8 @@
 	}
 
 	echo "<script>\n";
-	//hide password fields before submit
-		echo "	function submit_form() {\n";
-		echo "		hide_password_fields();\n";
-		echo "		$('form#frm').submit();\n";
-		echo "	}\n";
-	//define lowercase class
-		echo "	$('.lowercase').on('blur',function(){ this.value = this.value.toLowerCase(); });";
-	//show order if array
-		echo "	$('#default_setting_name').on('keyup',function(){ \n";
-		echo "		(this.value.toLowerCase() == 'array') ? $('#tr_order').slideDown('fast') : $('#tr_order').slideUp('fast');\n";
-		echo "	});\n";
+	//initialize the setting form (shared helpers)
+		echo "	ui_helpers.init_setting_form('default_setting_name');\n";
 	echo "</script>\n";
 
 //include the footer

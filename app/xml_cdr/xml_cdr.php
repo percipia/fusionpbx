@@ -17,7 +17,7 @@
 
 	The Initial Developer of the Original Code is
 	Mark J Crane <markjcrane@fusionpbx.com>
-	Portions created by the Initial Developer are Copyright (C) 2008-2025
+	Portions created by the Initial Developer are Copyright (C) 2008-2026
 	the Initial Developer. All Rights Reserved.
 
 	Contributor(s):
@@ -66,6 +66,7 @@
 	$permission['xml_cdr_search_tta'] = permission_exists('xml_cdr_search_tta');
 	$permission['xml_cdr_search_hangup_cause'] = permission_exists('xml_cdr_search_hangup_cause');
 	$permission['xml_cdr_search_recording'] = permission_exists('xml_cdr_search_recording');
+	$permission['xml_cdr_search_cdr_uuid'] = permission_exists('xml_cdr_search_cdr_uuid');
 	$permission['xml_cdr_search_order'] = permission_exists('xml_cdr_search_order');
 	$permission['xml_cdr_extension'] = permission_exists('xml_cdr_extension');
 	$permission['xml_cdr_caller_id_name'] = permission_exists('xml_cdr_caller_id_name');
@@ -87,6 +88,7 @@
 	$permission['xml_cdr_recording_download'] = permission_exists('xml_cdr_recording_download');
 	$permission['xml_cdr_account_code'] = permission_exists('xml_cdr_account_code');
 	$permission['xml_cdr_status'] = permission_exists('xml_cdr_status');
+	$permission['xml_cdr_call_disposition'] = permission_exists('xml_cdr_call_disposition');
 	$permission['xml_cdr_details'] = permission_exists('xml_cdr_details');
 	$permission['xml_cdr_lose_race'] = permission_exists('xml_cdr_lose_race');
 	$permission['xml_cdr_cc_agent_leg'] = permission_exists('xml_cdr_cc_agent_leg');
@@ -103,7 +105,8 @@
 	$xml_cdrs = [];
 	$paging_controls_mini = '';
 	$paging_controls = null;
-	$order_by = "";
+	$order = '';
+	$order_by = '';
 	$read_codec = '';
 	$write_codec = '';
 	if (!isset($_REQUEST['show'])) {
@@ -122,8 +125,8 @@
 		switch ($action) {
 			case 'delete':
 				if ($permission['xml_cdr_delete']) {
-					$obj = new xml_cdr;
-					$obj->delete($xml_cdrs);
+					$xml_cdr = new xml_cdr(["database" => $database, "settings" => $settings, "domain_uuid" => $domain_uuid]);
+					$xml_cdr->delete($xml_cdrs);
 				}
 				break;
 		}
@@ -136,12 +139,24 @@
 	$object = new token;
 	$token = $object->create($_SERVER['PHP_SELF']);
 
+//xml cdr include
+	$rows_per_page = $settings->get('domain', 'paging', 50);
+	require_once "xml_cdr_inc.php";
+
+//define global variables set in xml_cdr_inc.php
+	global $assigned_extension_uuids, $extension_uuids;
+	global $direction, $status, $leg, $order_by, $order, $query_string;
+	global $caller_id_name, $caller_id_number, $caller_destination;
+	global $duration_min, $duration_max, $hangup_cause, $recording;
+	global $start_stamp_begin, $start_stamp_end, $wait_min, $wait_max, $tta_min, $tta_max;
+	global $call_center_queue_uuid, $ring_group_uuid, $ivr_menu_uuid;
+
 //get the extensions
 	if ($permission['xml_cdr_search_extension']) {
 		$sql = "select extension_uuid, extension, number_alias from v_extensions ";
 		$sql .= "where domain_uuid = :domain_uuid ";
-		if (!$permission['xml_cdr_domain'] && is_array($extension_uuids) && @sizeof($extension_uuids) != 0) {
-			$sql .= "and extension_uuid in ('".implode("','",$extension_uuids)."') "; //only show the user their extensions
+		if (!$permission['xml_cdr_domain'] && is_array($assigned_extension_uuids) && @sizeof($assigned_extension_uuids) != 0) {
+			$sql .= "and extension_uuid in ('".implode("','",$assigned_extension_uuids)."') "; //only show the user their extensions
 		}
 		$sql .= "order by extension asc, number_alias asc ";
 		$parameters['domain_uuid'] = $_SESSION['domain_uuid'];
@@ -190,10 +205,6 @@
 	}
 	require_once "resources/header.php";
 
-//xml cdr include
-	$rows_per_page = $settings->get('domain', 'paging', 50);
-	require_once "xml_cdr_inc.php";
-
 //javascript function: send_cmd
 	echo "<script type=\"text/javascript\">\n";
 	echo "	function send_cmd(url) {\n";
@@ -213,7 +224,7 @@
 	echo "<script language='javascript' type='text/javascript'>";
 	echo "	var fade_speed = 400;";
 	echo "	function toggle_select(select_id) {";
-	echo "		$('#'+select_id).fadeToggle(fade_speed, function() {";
+	echo "		ui_effects.fade_toggle(select_id, fade_speed, function() {";
 	echo "			document.getElementById(select_id).selectedIndex = 0;";
 	echo "			document.getElementById(select_id).focus();";
 	echo "		});";
@@ -252,7 +263,7 @@
 	echo "		<input type='hidden' name='status' value='".escape($status ?? '')."'>\n";
 	echo "		<input type='hidden' name='caller_id_number' value='".escape($caller_id_number ?? '')."'>\n";
 	echo "		<input type='hidden' name='caller_destination' value='".escape($caller_destination ?? '')."'>\n";
-	echo "		<input type='hidden' name='extension_uuid' value='".escape($extension_uuid ?? '')."'>\n";
+	echo "		<input type='hidden' name='extension_uuids[]' value='".escape($extension_uuids ?? '')."'>\n";
 	echo "		<input type='hidden' name='destination_number' value='".escape($destination_number ?? '')."'>\n";
 	echo "		<input type='hidden' name='context' value='".escape($context ?? '')."'>\n";
 	echo "		<input type='hidden' name='answer_stamp_begin' value='".escape($answer_stamp_begin ?? '')."'>\n";
@@ -392,12 +403,12 @@
 			echo "			".$text['label-extension']."\n";
 			echo "		</div>\n";
 			echo "		<div class='field'>\n";
-			echo "			<select class='formfld' name='extension_uuid' id='extension_uuid'>\n";
-			echo "				<option value=''></option>";
+			echo "			<select class='formfld' name='extension_uuids[]' id='extension_uuid'>\n";
+			echo "				<option value=''></option>\n";
 			if (is_array($extensions) && @sizeof($extensions) != 0) {
 				foreach ($extensions as $row) {
-					$selected = ($row['extension_uuid'] == $extension_uuid) ? "selected" : null;
-					echo "		<option value='".escape($row['extension_uuid'])."' $selected>".((is_numeric($row['extension'])) ? escape($row['extension']) : escape($row['number_alias'])." (".escape($row['extension']).")")."</option>";
+					$selected = ($row['extension_uuid'] == $extension_uuids[0]) ? "selected" : null;
+					echo "		<option value='".escape($row['extension_uuid'])."' $selected>".((is_numeric($row['extension'])) ? escape($row['extension']) : escape($row['number_alias'])." (".escape($row['extension']).")")."</option>\n";
 				}
 			}
 			echo "			</select>\n";
@@ -555,6 +566,16 @@
 			echo "		</div>\n";
 			echo "	</div>\n";
 		}
+		if ($permission['xml_cdr_search_cdr_uuid']) {
+		  echo "	<div class='form_set'>\n";
+		  echo "		<div class='label'>\n";
+		  echo "			".$text['label-uuid']."\n";
+		  echo "		</div>\n";
+		  echo "		<div class='field'>\n";
+		  echo "			<input type='text' class='formfld' style='width:250px;' name='xml_cdr_uuid' id='xml_cdr_uuid' value='".escape($xml_cdr_uuid ?? '')."'>\n";
+		  echo "		</div>\n";
+		  echo "	</div>\n";
+		}
 		if ($permission['xml_cdr_search_order']) {
 			echo "	<div class='form_set'>\n";
 			echo "		<div class='label'>\n";
@@ -698,10 +719,6 @@
 		echo "</form>";
 	}
 
-//mod paging parameters for inclusion in column sort heading links
-	$param = substr($param, 1); //remove leading '&'
-	$param = substr($param, 0, strrpos($param, '&order_by=')); //remove trailing order by
-
 //column overflow setting
 	echo "<style>\n";
 	if ($settings->get('cdr', 'column_overflow', 'hidden') == 'scroll') {
@@ -811,6 +828,10 @@
 	}
 	if ($permission['xml_cdr_duration']) {
 		echo "<th class='center hide-sm-dn'>".$text['label-duration']."</th>\n";
+		$col_count++;
+	}
+	if ($permission['xml_cdr_call_disposition']) {
+		echo "<th class='shrink'>".$text['label-disposition']."</th>\n";
 		$col_count++;
 	}
 	if ($permission['xml_cdr_status']) {
@@ -938,7 +959,7 @@
 
 				//recording playback
 					if ($permission['xml_cdr_recording_play']) {
-						$content .= "<tr class='list-row' id='recording_progress_bar_".$row['xml_cdr_uuid']."' style='display: none;' onclick=\"recording_seek(event,'".escape($row['xml_cdr_uuid'])."')\"><td id='playback_progress_bar_background_".escape($row['xml_cdr_uuid'])."' class='playback_progress_bar_background' colspan='".$col_count."'><span class='playback_progress_bar' id='recording_progress_".$row['xml_cdr_uuid']."'></span></td></tr>\n";
+						$content .= "<tr class='list-row' id='recording_progress_bar_".$row['xml_cdr_uuid']."' style='display: none;' onclick=\"recording_seek(event,'".escape($row['xml_cdr_uuid'])."')\"><td id='playback_progress_bar_background_".escape($row['xml_cdr_uuid'])."' class='playback_progress_bar_background' colspan='".$col_count."'><span class='playback_progress_bar' id='recording_progress_".escape($row['xml_cdr_uuid'])."'></span></td></tr>\n";
 						$content .= "<tr class='list-row' style='display: none;'><td></td></tr>\n"; // dummy row to maintain alternating background color
 					}
 					$list_row_url = '';
@@ -977,11 +998,11 @@
 					}
 				//extension
 					if ($permission['xml_cdr_extension']) {
-						$content .= "	<td class='middle hide-sm-dn no-wrap'>".$row['extension']." ".escape($row['extension_name'])."</td>\n";
+						$content .= "	<td class='middle hide-sm-dn no-wrap'>".escape($row['extension'])." ".escape($row['extension_name'])."</td>\n";
 					}
 				//domain name
 					if ($permission['xml_cdr_all'] && $_REQUEST['show'] == "all") {
-						$content .= "	<td class='middle'>".$row['domain_name']."</td>\n";
+						$content .= "	<td class='middle'>".escape($row['domain_name'])."</td>\n";
 					}
 				//caller id name
 					if ($permission['xml_cdr_caller_id_name']) {
@@ -1003,7 +1024,7 @@
 				//caller destination
 					if ($permission['xml_cdr_caller_destination']) {
 						$content .= "	<td class='middle no-link no-wrap'>";
-						$content .= "		<a href=\"javascript:void(0)\" onclick=\"send_cmd('".PROJECT_PATH."/app/click_to_call/click_to_call.php?src_cid_name=".urlencode($row['caller_id_name'])."&src_cid_number=".urlencode($row['caller_id_number'])."&dest_cid_name=".urlencode($outbound_caller_id_name)."&dest_cid_number=".urlencode($outbound_caller_id_number)."&src=".urlencode($user_extension)."&dest=".urlencode($row['caller_destination'])."&rec=false&ringback=us-ring&auto_answer=true');\">\n";
+						$content .= "		<a href=\"javascript:void(0)\" onclick=\"send_cmd('".PROJECT_PATH."/app/click_to_call/click_to_call.php?src_cid_name=".urlencode($row['caller_id_name'] ?? '')."&src_cid_number=".urlencode($row['caller_id_number'] ?? '')."&dest_cid_name=".urlencode($outbound_caller_id_name)."&dest_cid_number=".urlencode($outbound_caller_id_number)."&src=".urlencode($user_extension)."&dest=".urlencode($row['caller_destination'] ?? '')."&rec=false&ringback=us-ring&auto_answer=true');\">\n";
 						if (is_numeric($row['caller_destination'])) {
 							$content .= "		".escape(format_phone(substr($row['caller_destination'], 0, 20))).' ';
 						}
@@ -1031,7 +1052,7 @@
 						if ((!empty($record_path) || !empty($record_name)) && $duration > 1) {
 							$content .= "	<td class='middle button center no-link no-wrap hide-md-dn'>";
 							if ($permission['xml_cdr_recording_play']) {
-								$content .= 	"<audio id='recording_audio_".escape($row['xml_cdr_uuid'])."' style='display: none;' preload='none' ontimeupdate=\"update_progress('".escape($row['xml_cdr_uuid'])."')\" onended=\"recording_reset('".escape($row['xml_cdr_uuid'])."');\" src=\"download.php?id=".escape($row['xml_cdr_uuid'])."\" type='".escape($record_type)."'></audio>";
+								$content .= 	"<audio id='recording_audio_".escape($row['xml_cdr_uuid'])."' style='display: none;' preload='none' ontimeupdate=\"update_progress('".escape($row['xml_cdr_uuid'])."')\" onended=\"recording_reset('".escape($row['xml_cdr_uuid'])."');\" src=\"download.php?id=".urlencode($row['xml_cdr_uuid'])."\" type='".escape($record_type)."'></audio>";
 								$content .= button::create(['type'=>'button','title'=>$text['label-play'].' / '.$text['label-pause'],'icon'=>$settings->get('theme', 'button_icon_play'),'id'=>'recording_button_'.escape($row['xml_cdr_uuid']),'onclick'=>"recording_play('".escape($row['xml_cdr_uuid'])."')"]);
 							}
 							if ($permission['xml_cdr_recording_download']) {
@@ -1046,7 +1067,7 @@
 				//account code
 					if ($permission['xml_cdr_account_code']) {
 						$content .= "	<td class='middle hide-md-dn no-wrap '>";
-						$content .= 		$row['accountcode'];
+						$content .= 		escape($row['accountcode']);
 						$content .= "	</td>\n";
 					}
 				//custom cdr fields
@@ -1068,7 +1089,7 @@
 					}
 				//codec
 					if ($permission['xml_cdr_codecs']) {
-						$content .= "	<td class='middle right hide-lg-dn no-wrap'>".($row['read_codec'] ?? '').' / '.($row['write_codec'] ?? '')."</td>\n";
+						$content .= "	<td class='middle right hide-lg-dn no-wrap'>".escape($row['read_codec'] ?? '').' / '.escape($row['write_codec'] ?? '')."</td>\n";
 					}
 				//wait - total time caller waited
 					if ($permission['xml_cdr_wait']) {
@@ -1094,7 +1115,11 @@
 					if ($permission['xml_cdr_duration']) {
 						$content .= "	<td class='middle center hide-sm-dn'>".gmdate("G:i:s", $duration)."</td>\n";
 					}
-				//call result/status
+				//call disposition
+					if ($permission['xml_cdr_call_disposition']) {
+						$content .= "	<td class='middle no-wrap'><a href='".$list_row_url."'>".escape($row['call_disposition'])."</a></td>\n";
+					}
+				//call status
 					if ($permission['xml_cdr_status']) {
 						$content .= "	<td class='middle no-wrap'><a href='".$list_row_url."'>".escape($text['label-'.$status] ?? '')."</a></td>\n";
 					}
@@ -1103,7 +1128,7 @@
 						$content .= "	<td class='middle no-wrap hide-sm-dn'><a href='".$list_row_url."'>".escape($hangup_cause)."</a></td>\n";
 					}
 					$content .= "</tr>\n";
-				//show the leg b only to those with the permission
+				//show the leg b only to those with permission
 					if ($row['leg'] == 'a') {
 						echo $content;
 					}
@@ -1125,7 +1150,7 @@
 	echo "</form>\n";
 
 //store last search/sort query parameters in session
-	$_SESSION['xml_cdr']['last_query'] = $_SERVER["QUERY_STRING"];
+	$_SESSION['xml_cdr']['last_query'] = $query_string;
 
 //show the footer
 	require_once "resources/footer.php";

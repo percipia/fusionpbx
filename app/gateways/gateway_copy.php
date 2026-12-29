@@ -39,11 +39,13 @@
 	$language = new text;
 	$text = $language->get();
 
-//get order and order by, page
-	$order_by = preg_replace('#[^a-zA-Z0-9_\-]#', '', ($_REQUEST["order_by"] ?? ''));
-	$order = $_REQUEST["order"] ?? 'asc';
-	$page = isset($_REQUEST['page']) && is_numeric($_REQUEST['page']) ? $_REQUEST['page'] : 0;
-	$search = $_REQUEST['search'] ?? null;
+//validate the token
+	$token = new token;
+	if (!$token->validate($_SERVER['PHP_SELF']) && !$token->validate(dirname($_SERVER['PHP_SELF']) . '/gateway_edit.php')) {
+		message::add($text['message-invalid_token'],'negative');
+		header('Location: gateways.php');
+		exit;
+	}
 
 //set the http get/post variable(s) to a php variable
 	if (is_uuid($_REQUEST["id"])) {
@@ -52,9 +54,14 @@
 		//get the data
 			$sql = "select * from v_gateways ";
 			$sql .= "where gateway_uuid = :gateway_uuid ";
+			if (!permission_exists('gateway_all')) {
+				$sql .= "and (domain_uuid = :domain_uuid ".(permission_exists('gateway_domain') ? " or domain_uuid is null " : null).") ";
+				$parameters['domain_uuid'] = $_SESSION['domain_uuid'];
+			}
 			$parameters['gateway_uuid'] = $gateway_uuid;
 			$row = $database->select($sql, $parameters, 'row');
 			if (is_array($row) && @sizeof($row) != 0) {
+				$found = true;
 				$domain_uuid = $row["domain_uuid"];
 				$gateway = $row["gateway"];
 				$username = $row["username"];
@@ -93,6 +100,12 @@
 				$description = $row["description"]." (".$text['label-copy'].")";
 			}
 			unset($sql, $parameters, $row);
+
+		//stop when the gateway was not found in the current domain, prevents an empty gateway from being created
+			if (empty($found)) {
+				header('Location: gateways.php');
+				exit;
+			}
 
 		//set defaults
 			if (empty($expire_seconds)) {
@@ -157,8 +170,34 @@
 			message::add($text['message-copy']);
 	}
 
+// Set variables from http GET parameters
+	$page = is_numeric($_GET['page'] ?? '') ? $_GET['page'] : 0;
+	$order_by = preg_replace('#[^a-zA-Z0-9_\-]#', '', $_GET['order_by'] ?? '');
+	$order = ($_GET['order'] ?? '') === 'desc' ? 'desc' : 'asc';
+	$search = $_GET['search'] ?? '';
+	$show = $_GET['show'] ?? '';
+
+// Build the query string
+	$url_params = [];
+	if (!empty($page)) {
+		$url_params['page'] = $page;
+	}
+	if (!empty($_GET['order_by'])) {
+		$url_params['order_by'] = $order_by;
+	}
+	if (!empty($_GET['order'])) {
+		$url_params['order'] = $order;
+	}
+	if (!empty($search)) {
+		$url_params['search'] = $search;
+	}
+	if (!empty($show) && $show == 'all' && permission_exists('gateway_all')) {
+		$url_params['show'] = $show;
+	}
+	$query_string = http_build_query($url_params);
+
 //redirect the user
-	header("Location: gateways.php?".(!empty($order_by) ? '&order_by='.$order_by.'&order='.$order : null).(isset($page) && is_numeric($page) ? '&page='.$page : null).(!empty($search) ? '&search='.urlencode($search) : null));
+	header("Location: gateways.php".($query_string ? '?'.$query_string : ''));
 	return;
 
 ?>

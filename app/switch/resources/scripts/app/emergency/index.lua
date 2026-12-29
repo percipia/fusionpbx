@@ -82,7 +82,7 @@ local sql = "SELECT * FROM v_email_templates ";
 	sql = sql .. "WHERE template_category = :category ";
 	sql = sql .. "AND template_subcategory = :subcategory ";
 	sql = sql .. "AND template_enabled = :status ";
-	local params = {category = 'plugin', subcategory = 'emergency', status = 'true'}
+	local params = {category = 'emergency', subcategory = 'default', status = 'true'}
 	dbh:query(sql, params, function(row)
 		subject = row.template_subject;
 		body = row.template_body;
@@ -173,6 +173,9 @@ elseif (tonumber(destination_number) == 922) then
 	event = '922 Emergency Address Validation Service';
 elseif (tonumber(destination_number) == 911) then
 	event = '911 Emergency Call';
+else
+	--any other number the dialplan routes here, for example 999, 112, etc...
+	event = tostring(destination_number or '') .. ' Emergency Call';
 end
 
 --connect to the database

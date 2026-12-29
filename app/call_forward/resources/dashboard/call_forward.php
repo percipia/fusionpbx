@@ -6,8 +6,7 @@
 
 //check permissions
 	if (!(permission_exists('follow_me') || permission_exists('call_forward') || permission_exists('do_not_disturb'))) {
-		echo "access denied";
-		exit;
+		return;
 	}
 
 //convert to a key
@@ -55,9 +54,10 @@
 		if (is_array($_SESSION['user']['extension']) && count($_SESSION['user']['extension']) > 0) {
 			$sql .= "and (";
 			$x = 0;
-			foreach($_SESSION['user']['extension'] as $row) {
+			foreach($_SESSION['user']['extension'] as $index => $row) {
 				if ($x > 0) { $sql .= "or "; }
-				$sql .= "extension = '".$row['user']."' ";
+				$sql .= "extension = :extension_" . $index . " ";
+				$parameters['extension_' . $index] = $row['user'];
 				$x++;
 			}
 			$sql .= ")";
@@ -99,7 +99,7 @@
 //begin widget
 	echo "<div class='hud_box'>\n";
 
-	echo "	<div class='hud_content' ".($widget_details_state == "disabled" ?: "onclick=\"$('#hud_call_forward_details').slideToggle('fast');\"").">\n";
+	echo "	<div class='hud_content' ".($widget_details_state == "disabled" ?: "onclick=\"ui_effects.slide_toggle('hud_call_forward_details', 200);\"").">\n";
 	echo "		<span class='hud_title'>".escape($widget_label)."</span>\n";
 
 //doughnut chart
@@ -107,7 +107,7 @@
 		echo "<div class='hud_chart' style='width: 275px;'><canvas id='call_forward_chart'></canvas></div>\n";
 
 		echo "<script>\n";
-		echo "	const call_forward_chart = new Chart(\n";
+		echo "	window.call_forward_chart = new Chart(\n";
 		echo "		document.getElementById('call_forward_chart').getContext('2d'),\n";
 		echo "		{\n";
 		echo "			type: 'doughnut',\n";
@@ -186,6 +186,9 @@
 		echo "			}]\n";
 		echo "		}\n";
 		echo "	);\n";
+		echo "	if (window.call_forward_chart.tooltip) {\n";
+		echo "		window.call_forward_chart.tooltip._chart = window.call_forward_chart;\n";
+		echo "	}\n";
 		echo "</script>\n";
 	}
 	if ($widget_chart_type == "number") {
@@ -244,7 +247,7 @@
 		echo "</div>";
 		//$n++;
 
-		echo "<span class='hud_expander' onclick=\"$('#hud_call_forward_details').slideToggle('fast');\"><span class='fas fa-ellipsis-h'></span></span>\n";
+		echo "<span class='hud_expander' onclick=\"ui_effects.slide_toggle('hud_call_forward_details', 200);\"><span class='fas fa-ellipsis-h'></span></span>\n";
 	}
 	echo "</div>\n";
 

@@ -47,8 +47,37 @@
 	$call_block_number = '';
 	$call_block_description = '';
 
+// Set variables from GET parameters
+	$page = is_numeric($_GET['page'] ?? '') ? $_GET['page'] : 0;
+	$order_by = preg_replace('#[^a-zA-Z0-9_\-]#', '', is_string($_GET['order_by'] ?? null) ? $_GET['order_by'] : '');
+	$order = ($_GET['order'] ?? '') == 'desc' ? 'desc' : 'asc';
+	$search = is_string($_GET['search'] ?? null) ? $_GET['search'] : '';
+	$show = is_string($_GET['show'] ?? null) ? $_GET['show'] : '';
+
+// Build the query string
+	$param = [];
+	if (!empty($page)) {
+		$param['page'] = $page;
+	}
+	if (!empty($_GET['order_by'])) {
+		$param['order_by'] = $order_by;
+	}
+	if (!empty($_GET['order'])) {
+		$param['order'] = $order;
+	}
+	if (!empty($search)) {
+		$param['search'] = $search;
+	}
+	if (!empty($show) && $show == 'all' && permission_exists('call_block_all')) {
+		$param['show'] = $show;
+	}
+	$query_string = http_build_query($param);
+
 //set the time zone
 	$time_zone = $settings->get('domain', 'time_zone', date_default_timezone_get());
+	if (!is_string($time_zone) || !in_array($time_zone, DateTimeZone::listIdentifiers(), true)) {
+		$time_zone = date_default_timezone_get();
+	}
 	date_default_timezone_set($time_zone);
 
 //set the time format options: 12h, 24h
@@ -68,31 +97,47 @@
 		$action = "add";
 	}
 
-//get order and order by and sanitize the values
-	$order_by = $_GET["order_by"] ?? '';
-	$order = $_GET["order"] ?? '';
-
 //get http post variables and set them to php variables
 	if (!empty($_POST)) {
 		//get the variables from the http post
-		$domain_uuid = permission_exists('call_block_domain') ? $_POST["domain_uuid"] : $_SESSION['domain_uuid'];
-		$call_block_direction = $_POST["call_block_direction"];
-		$extension_uuid = $_POST["extension_uuid"];
-		$call_block_name = $_POST["call_block_name"] ?? null;
-		$call_block_country_code = $_POST["call_block_country_code"] ?? null;
-		$call_block_number = $_POST["call_block_number"] ?? null;
-		$call_block_enabled = $_POST["call_block_enabled"];
-		$call_block_description = $_POST["call_block_description"] ?? null;
+		$domain_uuid = permission_exists('call_block_domain') ? (is_string($_POST["domain_uuid"] ?? null) ? $_POST["domain_uuid"] : '') : ($_SESSION['domain_uuid'] ?? '');
+		$call_block_direction = is_string($_POST["call_block_direction"] ?? null) ? $_POST["call_block_direction"] : '';
+		$extension_uuid = is_string($_POST["extension_uuid"] ?? null) ? $_POST["extension_uuid"] : '';
+		$call_block_name = is_string($_POST["call_block_name"] ?? null) ? $_POST["call_block_name"] : null;
+		$call_block_country_code = is_string($_POST["call_block_country_code"] ?? null) ? $_POST["call_block_country_code"] : null;
+		$call_block_number = is_string($_POST["call_block_number"] ?? null) ? $_POST["call_block_number"] : null;
+		$call_block_enabled = is_string($_POST["call_block_enabled"] ?? null) ? $_POST["call_block_enabled"] : '';
+		$call_block_description = is_string($_POST["call_block_description"] ?? null) ? $_POST["call_block_description"] : null;
 
 		//get the call block app and data
-		$action_array = explode(':', $_POST["call_block_action"]);
+		$action_array = explode(':', is_string($_POST["call_block_action"] ?? null) ? $_POST["call_block_action"] : '');
 		$call_block_app = $action_array[0];
 		$call_block_data = $action_array[1] ?? null;
 
+		//the app is limited to the values used by call block
+		if (!in_array($call_block_app, ['reject', 'busy', 'hold', 'extension', 'ivr', 'ring_group', 'voicemail'], true)) {
+			$call_block_app = 'reject';
+		}
+
+		//the data is limited to the characters used by extensions, ivr menus, ring groups and voicemails
+		if (!empty($call_block_data) && !preg_match('#^[0-9A-Za-z*_.+\-%]+$#', $call_block_data)) {
+			$call_block_data = null;
+		}
+
+		//the direction is limited to the values used by call block
+		if (!in_array($call_block_direction, ['inbound', 'outbound'], true)) {
+			$call_block_direction = 'inbound';
+		}
+
+		//the enabled field is limited to a boolean value
+		if (!in_array($call_block_enabled, ['true', 'false'], true)) {
+			$call_block_enabled = '';
+		}
+
 		//sanitize the data
 		$extension_uuid = (!empty($extension_uuid) && is_uuid($extension_uuid)) ? $extension_uuid : null;
-		$call_block_country_code = preg_replace('#[^0-9./]#', '', $call_block_country_code ?? '');
-		$call_block_number = preg_replace('#[^0-9./]#', '', $call_block_number ?? '');
+		$call_block_country_code = preg_replace('#[^0-9./]#', '', (string) $call_block_country_code);
+		$call_block_number = preg_replace('#[^0-9./]#', '', (string) $call_block_number);
 	}
 
 //handle the http post
@@ -112,7 +157,7 @@
 						}
 						break;
 					case 'add':
-						$xml_cdrs = $_POST['xml_cdrs'] ?? null;
+						$xml_cdrs = is_array($_POST['xml_cdrs'] ?? null) ? $_POST['xml_cdrs'] : null;
 						if (!empty($xml_cdrs) && permission_exists('call_block_add')) {
 							$obj = new call_block;
 							$obj->call_block_direction = $call_block_direction;
@@ -124,7 +169,7 @@
 						break;
 				}
 
-				header('Location: call_block.php');
+				header('Location: call_block.php'.($query_string ? '?'.$query_string : ''));
 				exit;
 			}
 
@@ -132,7 +177,7 @@
 			$token = new token;
 			if (!$token->validate($_SERVER['PHP_SELF'])) {
 				message::add($text['message-invalid_token'],'negative');
-				header('Location: call_block.php');
+				header('Location: call_block.php'.($query_string ? '?'.$query_string : ''));
 				exit;
 			}
 
@@ -192,7 +237,7 @@
 					}
 
 				//save the data to the database
-					if ($action == "add") {
+					if ($action == "add" && permission_exists('call_block_add')) {
 						$array['call_block'][0]['call_block_uuid'] = uuid();
 						$array['call_block'][0]['domain_uuid'] = $domain_uuid;
 						$array['call_block'][0]['call_block_direction'] = $call_block_direction;
@@ -211,15 +256,20 @@
 						unset($array);
 
 						message::add($text['label-add-complete']);
-						header("Location: call_block.php");
+						header("Location: call_block.php".($query_string ? '?'.$query_string : ''));
 						return;
 					}
-					if ($action == "update") {
+					if ($action == "update" && permission_exists('call_block_edit')) {
 						if (!empty($domain_uuid) && is_uuid($domain_uuid)) {
 							$sql = "select c.call_block_country_code, c.call_block_number, d.domain_name ";
 							$sql .= "from v_call_block as c ";
-							$sql .= "join v_domains as d on c.domain_uuid = d.domain_uuid ";
-							$sql .= "where c.domain_uuid = :domain_uuid ";
+							$sql .= "left join v_domains as d on c.domain_uuid = d.domain_uuid ";
+							$sql .= "where ( ";
+							$sql .= "	c.domain_uuid = :domain_uuid ";
+							if (permission_exists('call_block_domain')) {
+								$sql .= "	or c.domain_uuid is null ";
+							}
+							$sql .= ") ";
 							$sql .= "and c.call_block_uuid = :call_block_uuid ";
 							$parameters['domain_uuid'] = $_SESSION['domain_uuid'];
 						}
@@ -241,6 +291,12 @@
 						}
 						unset($sql, $parameters);
 
+						if (empty($result)) {
+							message::add('Invalid UUID', 'negative');
+							header("Location: call_block.php".($query_string ? '?'.$query_string : ''));
+							return;
+						}
+
 						$array['call_block'][0]['call_block_uuid'] = $call_block_uuid;
 						$array['call_block'][0]['domain_uuid'] = $domain_uuid;
 						$array['call_block'][0]['call_block_direction'] = $call_block_direction;
@@ -258,14 +314,14 @@
 						unset($array);
 
 						message::add($text['label-update-complete']);
-						header("Location: call_block.php");
+						header("Location: call_block.php".($query_string ? '?'.$query_string : ''));
 						return;
 					}
 			}
 	}
 
 //pre-populate the form
-	if (!empty($_GET) && empty($_POST["persistformvar"])) {
+	if (!empty($_GET["id"]) && is_uuid($_GET["id"]) && empty($_POST["persistformvar"])) {
 		$call_block_uuid = $_GET["id"];
 		$sql = "select * from v_call_block ";
 		$sql .= "where ( ";
@@ -366,7 +422,7 @@
 			if (!empty($assigned_extensions)) {
 				$x = 0;
 				foreach ($assigned_extensions as $assigned_extension_uuid => $assigned_extension) {
-					$sql_where_array[] = "extension_uuid = :extension_uuid_".$x;
+					$sql_where_array[] = "exists (select 1 from v_xml_cdr_extensions as xe where xe.xml_cdr_uuid = v_xml_cdr.xml_cdr_uuid and xe.extension_uuid = :extension_uuid_". $x . ")";
 					$parameters['extension_uuid_'.$x] = $assigned_extension_uuid;
 					$x++;
 				}
@@ -443,7 +499,7 @@
 
 	echo 	"</div>\n";
 	echo "	<div class='actions'>\n";
-	echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$settings->get('theme', 'button_icon_back'),'id'=>'btn_back','collapse'=>'hide-xs','style'=>'margin-right: 15px;','link'=>'call_block.php']);
+	echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$settings->get('theme', 'button_icon_back'),'id'=>'btn_back','collapse'=>'hide-xs','style'=>'margin-right: 15px;','link'=>'call_block.php'.($query_string ? '?'.$query_string : '')]);
 	if ($action == 'update' && permission_exists('call_block_delete')) {
 		echo button::create(['type'=>'button','label'=>$text['button-delete'],'icon'=>$settings->get('theme', 'button_icon_delete'),'name'=>'btn_delete','collapse'=>'hide-xs','style'=>'margin-right: 15px;','onclick'=>"modal_open('modal-delete','btn_delete');"]);
 	}
@@ -636,7 +692,7 @@
 		echo "		</select>\n";
 		echo "	</div>\n";
 		echo "	<div class='actions'>\n";
-		echo button::create(['type'=>'button','id'=>'action_bar_sub_button_back','label'=>$text['button-back'],'icon'=>$settings->get('theme', 'button_icon_back'),'collapse'=>'hide-xs','style'=>'display: none;','link'=>'call_block.php']);
+		echo button::create(['type'=>'button','id'=>'action_bar_sub_button_back','label'=>$text['button-back'],'icon'=>$settings->get('theme', 'button_icon_back'),'collapse'=>'hide-xs','style'=>'display: none;','link'=>'call_block.php'.($query_string ? '?'.$query_string : '')]);
 		if ($recent_calls) {
 			$select_margin = 'margin-left: 15px;';
 			if (permission_exists('call_block_extension')) {
@@ -746,9 +802,9 @@
 							else {
 								echo "	<td ".$list_row_onclick_toggle.">&nbsp;</td>";
 							}
-							echo "	<td ".$list_row_onclick_toggle.">".$row['caller_id_name']." </td>\n";
-							echo "	<td ".$list_row_onclick_toggle.">".format_phone($row['caller_id_number'])."</td>\n";
-							echo "	<td ".$list_row_onclick_toggle.">".format_phone($row['caller_destination'])."</td>\n";
+							echo "	<td ".$list_row_onclick_toggle.">".escape($row['caller_id_name'])." </td>\n";
+							echo "	<td ".$list_row_onclick_toggle.">".escape(format_phone($row['caller_id_number']))."</td>\n";
+							echo "	<td ".$list_row_onclick_toggle.">".escape(format_phone($row['caller_destination']))."</td>\n";
 							echo "	<td class='no-wrap' ".$list_row_onclick_toggle."><span class='hide-sm-dn'>".$row['start_date_formatted']." ".$row['start_time_formatted']."</span></td>\n";
 							$seconds = ($row['hangup_cause'] == "ORIGINATOR_CANCEL") ? $row['duration'] : $row['billsec'];  //if they cancelled, show the ring time, not the bill time.
 							echo "	<td class='right hide-sm-dn' ".$list_row_onclick_toggle.">".gmdate("G:i:s", $seconds)."</td>\n";

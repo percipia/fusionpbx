@@ -34,21 +34,12 @@
 		exit;
 	}
 
+//define global variable(s)
+	global $database;
+
 //add multi-lingual support
 	$language = new text;
 	$text = $language->get();
-
-//built in str_getcsv requires PHP 5.3 or higher, this function can be used to reproduct the functionality but requirs PHP 5.1.0 or higher
-	if (!function_exists('str_getcsv')) {
-		function str_getcsv($input, $delimiter = ",", $enclosure = '"', $escape = "\\") {
-			$fp = fopen("php://memory", 'r+');
-			fputs($fp, $input);
-			rewind($fp);
-			$data = fgetcsv($fp, null, $delimiter, $enclosure, $escape);
-			fclose($fp);
-			return $data;
-		}
-	}
 
 //set the max php execution time
 	ini_set('max_execution_time',7200);
@@ -68,9 +59,11 @@
 	}
 
 //copy the csv file
-	//$_POST['submit'] == "Upload" &&
 	if (!empty($_FILES['ulfile']['tmp_name']) && is_uploaded_file($_FILES['ulfile']['tmp_name']) && permission_exists('device_import')) {
-		if ($_POST['type'] == 'csv') {
+		//accept csv files only, the client supplied name must never reach the file system as-is
+		$upload_extension = strtolower(pathinfo(basename(str_replace('\\', '/', $_FILES['ulfile']['name'] ?? '')), PATHINFO_EXTENSION));
+		if (($_POST['type'] ?? '') == 'csv' && $upload_extension == 'csv') {
+			//write to a server generated name, this prevents path traversal from the uploaded file name
 			$file = $settings->get('server', 'temp')."/devices-".$_SESSION['domain_name'].".csv";
 			if (move_uploaded_file($_FILES['ulfile']['tmp_name'], $file)) {
 				$_SESSION['file'] = $file;
@@ -167,7 +160,7 @@
 			//loop through user columns
 			$x = 0;
 			foreach ($line_fields as $line_field) {
-				$line_field = trim(trim($line_field), $enclosure);
+				$line_field = preg_replace('#[^a-zA-Z0-9_]#', '', $line_field);
 				echo "<tr>\n";
 				echo "	<td width='30%' class='vncell' valign='top' align='left' nowrap='nowrap'>\n";
 				//echo "    ".$text['label-zzz']."\n";
@@ -225,7 +218,15 @@
 	}
 
 //get the parent table
-	function get_parent($schema,$table_name) {
+	/**
+	 * Retrieves the parent table name for a given table in the schema.
+	 *
+	 * @param array  $schema     An associative array of schema definitions
+	 * @param string $table_name The name of the table to retrieve the parent for
+	 *
+	 * @return string|null The parent table name if found, otherwise null
+	 */
+	function get_parent($schema, $table_name) {
 		foreach ($schema as $row) {
 			if ($row['table'] == $table_name) {
 				return $row['parent'];
@@ -234,7 +235,7 @@
 	}
 
 //upload the csv
-	if (file_exists($_SESSION['file']) && $action == 'import') {
+	if (file_exists($_SESSION['file'] ?? '') && $action == 'import') {
 
 		//validate the token
 			$token = new token;
@@ -448,8 +449,9 @@
 							'domain_uuid' => $domain_uuid,
 							'domain_name' => $_SESSION['domains'][$domain_uuid]['domain_name'] ?? $_SESSION['domain_name'] ?? '',
 							'user_uuid' => $_SESSION['user_uuid'] ?? '',
+							'settings' => $settings->get_domain_uuid() === $domain_uuid ? $settings : null,
 						]);
-						$response = $prov->write(null);
+						$response = $prov->write();
 					}
 
 				//send the redirect header

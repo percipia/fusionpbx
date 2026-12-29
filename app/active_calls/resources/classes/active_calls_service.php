@@ -74,6 +74,7 @@ class active_calls_service extends service implements websocket_service_interfac
 		'secure',
 		// Application
 		'application',
+		'application_name',
 		'application_data',
 		'variable_current_application',
 		'playback_file_path',
@@ -91,21 +92,27 @@ class active_calls_service extends service implements websocket_service_interfac
 		'content_type',
 	];
 
+	const PERMISSION_PREFIX = 'call_active_';
+
 	//
 	// Maps the event key to the permission name
 	//
 	const PERMISSION_MAP = [
-		'channel_read_codec_name'   => 'call_active_codec',
-		'channel_read_codec_rate'   => 'call_active_codec',
-		'channel_write_codec_name'  => 'call_active_codec',
-		'channel_write_codec_rate'  => 'call_active_codec',
-		'caller_channel_name'       => 'call_active_profile',
-		'secure'                    => 'call_active_secure',
-		'application'               => 'call_active_application',
-		'playback_file_path'        => 'call_active_application',
-		'variable_current_application'=> 'call_active_application',
-		'channel_presence_id'		=> 'call_active_view',
-		'caller_context'			=> 'call_active_domain',
+		'channel_read_codec_name'      => 'call_active_codec',
+		'channel_read_codec_rate'      => 'call_active_codec',
+		'channel_write_codec_name'     => 'call_active_codec',
+		'channel_write_codec_rate'     => 'call_active_codec',
+		'caller_channel_name'          => 'call_active_profile',
+		'secure'                       => 'call_active_secure',
+		'application'                  => 'call_active_application',
+		'application_name'             => 'call_active_application',
+		'application_data'             => 'call_active_application',
+		'playback_file_path'           => 'call_active_application',
+		'variable_current_application' => 'call_active_application',
+		'call_direction'               => 'call_active_direction',
+		'variable_call_direction'      => 'call_active_direction',
+		'channel_presence_id'          => 'call_active_view',
+		'caller_context'               => 'call_active_domain',
 	];
 
 	/**
@@ -181,6 +188,7 @@ class active_calls_service extends service implements websocket_service_interfac
 	public static function create_filter_chain_for(subscriber $subscriber): filter {
 		// Do not filter domain
 		if ($subscriber->has_permission('call_active_all') || $subscriber->is_service()) {
+			self::log("Subscriber $subscriber->id has permission to view all active calls", LOG_DEBUG);
 			return filter_chain::and_link([
 				new event_filter(self::SWITCH_EVENTS),
 				new permission_filter(self::PERMISSION_MAP, $subscriber->get_permissions()),
@@ -190,6 +198,7 @@ class active_calls_service extends service implements websocket_service_interfac
 
 		// Filter on single domain name
 		if ($subscriber->has_permission('call_active_domain')) {
+			self::log("Subscriber $subscriber->id has permission to view active calls for their domain", LOG_DEBUG);
 			return filter_chain::and_link([
 				new event_filter(self::SWITCH_EVENTS),
 				new permission_filter(self::PERMISSION_MAP, $subscriber->get_permissions()),
@@ -198,36 +207,14 @@ class active_calls_service extends service implements websocket_service_interfac
 			]);
 		}
 
+		self::log("Subscriber $subscriber->id does not have permission to view all active calls or active calls for their domain. Filtering on extensions.", LOG_DEBUG);
 		// Filter on extensions
-		$extensions = $subscriber->get_user_setting('extension', []);
-		$contexts = self::get_extension_contexts($extensions, $subscriber->get_domain_name());
 		return filter_chain::and_link([
 			new event_filter(self::SWITCH_EVENTS),
-			new event_key_filter(self::EVENT_KEYS),
-			new caller_context_filter($contexts),
-			new extension_filter($extensions),
 			new permission_filter(self::PERMISSION_MAP, $subscriber->get_permissions()),
+			new event_key_filter(self::EVENT_KEYS),
+			new extension_filter($subscriber->get_user_setting('extension', [])),
 		]);
-	}
-
-	/**
-	 * Build the list of caller_context values allowed for extension-scoped users.
-	 */
-	private static function get_extension_contexts(array $extensions, string $fallback_context = ''): array {
-		$contexts = [];
-
-		foreach ($extensions as $extension) {
-			$context = trim((string)($extension['user_context'] ?? ''));
-			if ($context !== '') {
-				$contexts[$context] = true;
-			}
-		}
-
-		if (empty($contexts) && $fallback_context !== '') {
-			$contexts[$fallback_context] = true;
-		}
-
-		return array_keys($contexts);
 	}
 
 	/**
@@ -407,10 +394,18 @@ class active_calls_service extends service implements websocket_service_interfac
 			if (!empty($read)) {
 				$write = $except = [];
 				// Wait for an event and timeout at 1/3 of a second so we can re-check all connections
-				if (false === stream_select($read, $write, $except, 0, 333333)) {
-					// severe error encountered so exit
+				$select_result = @stream_select($read, $write, $except, 0, 333333);
+				if ($select_result === false) {
+					// SIGUSR1/SIGHUP can interrupt stream_select during reload
+					$last_error = error_get_last();
+					$last_error_message = $last_error['message'] ?? '';
+					$error_message = strtolower((string)$last_error_message);
+					if (str_contains($error_message, 'interrupted system call')) {
+						continue;
+					}
+
+					// real fatal select error
 					$this->running = false;
-					// Exit with non-zero exit code
 					return 1;
 				}
 
@@ -453,7 +448,7 @@ class active_calls_service extends service implements websocket_service_interfac
 	private function on_in_progress(websocket_message $websocket_message) {
 		// Check permission
 		if (!$websocket_message->has_permission('call_active_view')) {
-			$this->warning("Permission 'call_active_show' not found in subscriber request");
+			$this->warning("Permission 'call_active_view' not found in subscriber request");
 			websocket_client::send($this->ws_client->socket(), websocket_message::request_forbidden($websocket_message->request_id, SERVICE_NAME, $websocket_message->topic));
 			return;
 		}
@@ -472,8 +467,17 @@ class active_calls_service extends service implements websocket_service_interfac
 		$count = count($calls);
 		$this->debug("Sending calls in progress ($count)");
 
+		// Use the subscribers permissions to filter out the event keys not permitted
+		$filter = filter_chain::or_link([new permission_filter(self::PERMISSION_MAP, $websocket_message->permissions())]);
+
 		/** @var event_message $event */
 		foreach ($calls as $event) {
+			// Remove keys that are not permitted by filter
+			$event->apply_filter($filter);
+			// The payload must be an array so the subscriber filter chain (domain and
+			// extension filters) applied by the web socket server can inspect it. When
+			// an object is used the filters are skipped and calls belonging to other
+			// domains or extensions would be sent to the subscriber.
 			$response['payload'] = $event->to_array();
 			$response['topic'] = $event->name;
 			$websocket_response = new websocket_message($response);
@@ -486,6 +490,7 @@ class active_calls_service extends service implements websocket_service_interfac
 		if (!$websocket_message->has_permission('call_active_hangup')) {
 			$this->warning("Permission 'call_active_hangup' not found in subscriber request");
 			websocket_client::send($this->ws_client->socket(), websocket_message::request_forbidden($websocket_message->request_id, SERVICE_NAME, $websocket_message->topic));
+			return;
 		}
 
 		// Get the payload
@@ -500,6 +505,14 @@ class active_calls_service extends service implements websocket_service_interfac
 		// Respond with bad command
 		if (empty($uuid)) {
 			websocket_client::send($this->ws_client->socket(), websocket_message::request_is_bad($request_id, SERVICE_NAME, 'hangup'));
+			return;
+		}
+
+		// Respond with command rejected if the UUID is not a valid UUID
+		if (!is_uuid($uuid)) {
+			$this->warning("Hangup request rejected because of an invalid unique_id");
+			websocket_client::send($this->ws_client->socket(), websocket_message::request_is_bad($request_id, SERVICE_NAME, 'hangup'));
+			return;
 		}
 
 		$host = self::$switch_host ?? parent::$config->get('switch.event_socket.host', '127.0.0.1');
@@ -547,6 +560,7 @@ class active_calls_service extends service implements websocket_service_interfac
 		if (!$websocket_message->has_permission('call_active_eavesdrop')) {
 			$this->warning("Permission 'call_active_eavesdrop' not found in subscriber request");
 			websocket_client::send($this->ws_client->socket(), websocket_message::request_forbidden($websocket_message->request_id, SERVICE_NAME, $websocket_message->topic));
+			return;
 		}
 
 		// Make sure we are connected
@@ -570,6 +584,29 @@ class active_calls_service extends service implements websocket_service_interfac
 		$origination_caller_id_name = $payload['origination_caller_id_name'] ?? '';
 		$caller_caller_id_number = $payload['caller_caller_id_number'] ?? '';
 		$origination_caller_contact = $payload['origination_caller_contact'] ?? '';
+
+		//
+		// All four values below are interpolated into a single FreeSWITCH command:
+		//     bgapi originate {caller_id_name=NAME,caller_id_number=NUMBER}user/CONTACT@DOMAIN &eavesdrop(UUID)
+		// A client could otherwise inject extra originate variables or commands using
+		// the structural characters of that string ( { } , & / @ ' ( ) and whitespace ).
+		// Each value is checked against an allowlist of only the characters it legitimately
+		// needs, so those structural characters are rejected. Bail out if any value is invalid.
+		//
+		$valid =
+			// unique_id: must be exactly a UUID (8-4-4-4-12 hex, case insensitive)
+			preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', $uuid)
+			// caller contact: an extension / number alias - digits, letters and * # + . _ - (required)
+			&& preg_match('/^[0-9A-Za-z*#+._-]+$/', $origination_caller_contact)
+			// caller id number: a dial string - digits and * # + (may be empty)
+			&& preg_match('/^[0-9*#+]*$/', $caller_caller_id_number)
+			// caller id name: a display name - any unicode letter/number plus space . _ - (may be empty)
+			&& preg_match('/^[\p{L}\p{N} ._-]*$/u', $origination_caller_id_name);
+		if (!$valid) {
+			$this->warning("Eavesdrop request rejected because of an invalid payload");
+			websocket_client::send($this->ws_client->socket(), websocket_message::request_is_bad($websocket_message->request_id, SERVICE_NAME, $websocket_message->topic));
+			return;
+		}
 
 		$response['status_message'] = 'success';
 		$response['status_code'] = 200;
@@ -600,7 +637,7 @@ class active_calls_service extends service implements websocket_service_interfac
 	 */
 	private function connect_to_ws_server(): bool {
 		$host = self::$websocket_host ?? self::$config->get('websocket.host', '127.0.0.1');
-		$port = self::$websocket_port ?? self::$config->get('websocket.port', 8080);
+		$port = self::$websocket_port ?? self::$config->get('websocket.port', 8081);
 		try {
 			// Create a websocket client
 			$this->ws_client = new websocket_client("ws://$host:$port");
@@ -738,10 +775,10 @@ class active_calls_service extends service implements websocket_service_interfac
 		foreach ($json_array["rows"] as $call) {
 			$message = new event_message($call, $this->event_filter);
 			$this->debug("MESSAGE: $message");
-			// Map the switch callstate to the answer_state used by CHANNEL_CALLSTATE events
+			// Use the current state so established calls do not appear as ringing.
 			$message->event_name = 'CHANNEL_CALLSTATE';
 			$switch_callstate = strtolower($call['callstate'] ?? 'ringing');
-			$message->answer_state = ($switch_callstate === 'active') ? 'answered' : $switch_callstate;
+			$message->answer_state = $switch_callstate === 'active' ? 'answered' : $switch_callstate;
 			$message->channel_call_state = strtoupper($switch_callstate);
 			$message->unique_id = $call['uuid'];
 			$message->call_direction = $call['direction'];
@@ -758,23 +795,23 @@ class active_calls_service extends service implements websocket_service_interfac
 
 			//domain or context
 			$message->caller_context = $call['context'];
-			// Ensure in.progress payloads include presence_id so extension filters can drop non-matching calls.
-			$message->channel_presence_id = $this->build_channel_presence_id([
-				'presence_id' => $call['presence_id'] ?? '',
-				'presence_data' => $call['presence_data'] ?? '',
-				'name' => $call['name'] ?? '',
-				'caller_channel_name' => $call['name'] ?? '',
-				'context' => $call['context'] ?? '',
-				'caller_context' => $call['context'] ?? '',
-				'initial_dest' => $call['initial_dest'] ?? '',
-				'initial_cid_num' => $call['initial_cid_num'] ?? '',
-				'caller_destination_number' => $call['initial_dest'] ?? '',
-				'caller_caller_id_number' => $call['initial_cid_num'] ?? '',
-			]);
+			$message->channel_presence_id = (string) ($call['presence_id'] ?? '');
 			$message->caller_caller_id_name = $call['initial_cid_name'];
 			$message->caller_caller_id_number = $call['initial_cid_num'];
 			$message->caller_destination_number = $call['initial_dest'];
-			$message->application = $call['application'] ?? '';
+			$application = $call['application'] ?? '';
+			$application_data = $call['application_data'] ?? '';
+			$message->application = $application;
+			$message->application_data = $application_data;
+			$application_name = '';
+			if (!empty($application_data)) {
+				$application_name = (!empty($application) && strpos($application_data, $application . ':') !== 0)
+					? $application . ':' . $application_data
+					: $application_data;
+			} elseif (!empty($application)) {
+				$application_name = $application;
+			}
+			$message->application_name = $application_name;
 			$message->secure = $call['secure'] ?? '';
 
 			if (true) {
@@ -787,57 +824,6 @@ class active_calls_service extends service implements websocket_service_interfac
 		}
 
 		return $calls;
-	}
-
-	/**
-	 * Build a channel_presence_id for in.progress rows.
-	 *
-	 * Prefer switch-provided presence fields, then fall back to extension-like fields with context.
-	 */
-	private function build_channel_presence_id(array $data): string {
-		$presence_id = trim((string)($data['channel_presence_id'] ?? ''));
-		if ($presence_id !== '') {
-			return $presence_id;
-		}
-
-		$presence_id = trim((string)($data['presence_id'] ?? ''));
-		if ($presence_id !== '') {
-			return $presence_id;
-		}
-
-		$presence_data = trim((string)($data['presence_data'] ?? ''));
-		if ($presence_data !== '') {
-			return $presence_data;
-		}
-
-		$channel_name = trim((string)($data['caller_channel_name'] ?? ''));
-		if ($channel_name === '') {
-			$channel_name = trim((string)($data['name'] ?? ''));
-		}
-		if ($channel_name !== '' && preg_match('/^[^\/]+\/[^^\/]+\/([^@\/:;>]+)@([^\/:;>]+).*$/', $channel_name, $matches)) {
-			return trim($matches[1]) . '@' . trim($matches[2]);
-		}
-
-		$context = trim((string)($data['caller_context'] ?? ''));
-		if ($context === '') {
-			$context = trim((string)($data['context'] ?? ''));
-		}
-		if ($context === '') {
-			return '';
-		}
-
-		foreach (['initial_dest', 'caller_destination_number', 'initial_cid_num', 'caller_caller_id_number'] as $field) {
-			$value = trim((string)($data[$field] ?? ''));
-			if ($value === '') {
-				continue;
-			}
-			if (strpos($value, '@') !== false) {
-				return $value;
-			}
-			return $value . '@' . $context;
-		}
-
-		return '';
 	}
 
 	/**
@@ -859,8 +845,11 @@ class active_calls_service extends service implements websocket_service_interfac
 
 	/**
 	 * Allows the service to register a callback so when the topic arrives the callable is called
-	 * @param type $topic
-	 * @param type $callable
+	 *
+	 * @param string   $topic
+	 * @param callable $callable
+	 *
+	 * @return void
 	 */
 	public function on_topic($topic, $callable) {
 		if (!isset($this->topics[$topic])) {
@@ -879,7 +868,7 @@ class active_calls_service extends service implements websocket_service_interfac
 		$json_string = $this->ws_client->read();
 
 		// Nothing to do
-		if ($json_string === null) {
+		if (empty($json_string)) {
 			$this->warning('Message received from Websocket is empty');
 			return;
 		}
@@ -923,10 +912,6 @@ class active_calls_service extends service implements websocket_service_interfac
 
 		// Ensure it is an event that we are looking for
 		if (active_calls_service::event_exists($event->name)) {
-			if (empty($event->channel_presence_id)) {
-				$event->channel_presence_id = $this->build_channel_presence_id($event->to_array());
-			}
-
 			// Create a message to send on websocket
 			$message = new websocket_message();
 

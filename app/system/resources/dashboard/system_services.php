@@ -31,14 +31,27 @@
 	require_once "resources/check_auth.php";
 
 //check permissions
-	if (!permission_exists('xml_cdr_view')) {
-		echo "access denied";
-		exit;
+	if (!permission_exists('service_view')) {
+		return;
 	}
-
 
 //function to format etime into friendly display
 	if (!function_exists('format_etime')) {
+		/**
+		 * Formats a time duration string into a human-readable format.
+		 *
+		 * The input string can be in one of the following formats:
+		 * - dd-hh:mm:ss
+		 * - hh:mm:ss
+		 * - mm:ss
+		 * - seconds (no units)
+		 *
+		 * If the input string is empty or invalid, an empty string will be returned.
+		 *
+		 * @param string $etime Time duration string to format.
+		 *
+		 * @return string Formatted time duration string in human-readable format.
+		 */
 		function format_etime($etime) {
 			// Format: [[dd-]hh:]mm:ss
 			if (empty($etime)) return '-';
@@ -110,7 +123,7 @@
 		// Loop through extra services if array is not empty
 		if (!empty($extra_services)) {
 			foreach ($extra_services as $extra) {
-				if (!isset($services[$extra]) && $system !== null) {
+				if (!isset($services[$extra]) && isset($system) && $system !== null) {
 					$info = $system->is_running($extra);
 					$info['label'] = $service_labels[$extra] ?? ucwords($extra);
 					$services[$extra] = $info;
@@ -137,14 +150,14 @@
 
 //show the results
 echo "<div class='hud_box'>\n";
-echo "	<div class='hud_content' ".($widget_details_state == 'disabled' ?: "onclick=\"$('#hud_system_services_details').slideToggle('fast');\""). ">\n";
+echo "	<div class='hud_content' ".($widget_details_state == 'disabled' ?: "onclick=\"ui_effects.slide_toggle('hud_system_services_details', 200);\""). ">\n";
 echo "		<span class='hud_title'>".escape($widget_label)."</span>\n";
 
 //doughnut chart
 if (!isset($widget_chart_type) || $widget_chart_type == "doughnut") {
 	echo "	<div class='hud_chart' style='width: 250px;'><canvas id='system_services_chart'></canvas></div>\n";
 	echo "	<script>\n";
-	echo "		const system_services_chart = new Chart (\n";
+	echo "		window.system_services_chart = new Chart (\n";
 	echo "			document.getElementById('system_services_chart').getContext('2d'),\n";
 	echo "			{\n";
 	echo "				type: 'doughnut',\n";
@@ -153,11 +166,11 @@ if (!isset($widget_chart_type) || $widget_chart_type == "doughnut") {
 	echo "					datasets: [{\n";
 	echo "							data: ['".$total_running."','".($total_services-$total_running)."'],\n";
 	echo "							backgroundColor: [\n";
-	echo "								'".$settings->get('theme', 'dashboard_system_counts_chart_main_color','#2a9df4')."',\n";
-	echo "								'".$settings->get('theme', 'dashboard_system_counts_chart_sub_color','#d4d4d4')."'\n";
+	echo "								".json_encode((string) ($settings->get('theme', 'dashboard_system_counts_chart_main_color','#2a9df4')), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP).",\n";
+	echo "								".json_encode((string) ($settings->get('theme', 'dashboard_system_counts_chart_sub_color','#d4d4d4')), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP)."\n";
 	echo "							],\n";
-	echo "							borderColor: '".$settings->get('theme', 'dashboard_chart_border_color')."',\n";
-	echo "							borderWidth: '".$settings->get('theme', 'dashboard_chart_border_width')."'\n";
+	echo "							borderColor: ".json_encode((string) ($settings->get('theme', 'dashboard_chart_border_color')), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP).",\n";
+	echo "							borderWidth: ".json_encode((string) ($settings->get('theme', 'dashboard_chart_border_width')), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP)."\n";
 	echo "					}]\n";
 	echo "				},\n";
 	echo "				options: {\n";
@@ -171,7 +184,7 @@ if (!isset($widget_chart_type) || $widget_chart_type == "doughnut") {
 	echo "							labels: {\n";
 	echo "								usePointStyle: true,\n";
 	echo "								pointStyle: 'rect',\n";
-	echo "								color: '$widget_label_text_color'\n";
+	echo "								color: ".json_encode((string) ($widget_label_text_color), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP)."\n";
 	echo "							}\n";
 	echo "						}\n";
 	echo "					}\n";
@@ -183,13 +196,16 @@ if (!isset($widget_chart_type) || $widget_chart_type == "doughnut") {
 	echo "						ctx.font = chart_text_size + ' ' + chart_text_font;\n";
 	echo "						ctx.textBaseline = 'middle';\n";
 	echo "						ctx.textAlign = 'center';\n";
-	echo "						ctx.fillStyle = '$widget_number_text_color';\n";
+	echo "							ctx.fillStyle = ".json_encode((string) ($widget_number_text_color), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP).";\n";
 	echo "						ctx.fillText(options.text, width / 2, top + (height / 2));\n";
 	echo "						ctx.save();\n";
 	echo "					}\n";
 	echo "				}]\n";
 	echo "			}\n";
 	echo "		);\n";
+	echo "		if (window.system_services_chart.tooltip) {\n";
+	echo "			window.system_services_chart.tooltip._chart = window.system_services_chart;\n";
+	echo "		}\n";
 	echo "	</script>\n";
 }
 if ($widget_chart_type == "number") {
@@ -209,13 +225,13 @@ if ($widget_details_state != 'disabled') {
 	$row_style[true] = "row_style1";
 	$c = true;
 	foreach ($services as $info) {
-		$label = $info['name'];
+		$label = escape($info['name']);
 		$status = $info['status']
 			? "<span style='background-color: #28a745; color: white; padding: 2px 8px; border-radius: 10px;'>Yes</span>"
 			: "<span style='background-color: #dc3545; color: white; padding: 2px 8px; border-radius: 10px;'>No</span>";
 		$etime = isset($info['etime']) ? format_etime($info['etime']) : '-';
 		$pid = $info['pid'] ?? '';
-		$tooltip_attr = $pid ? "title='PID: $pid'" : '';
+		$tooltip_attr = $pid ? "title='PID: " . escape($pid) . "'" : '';
 
 		echo "			<tr>\n";
 		echo "	<td class='{$row_style[$c]}' hud_text $tooltip_attr>$label</td>\n";
@@ -227,6 +243,6 @@ if ($widget_details_state != 'disabled') {
 
 	echo "		</table>\n";
 	echo "	</div>\n";
-	echo "<span class='hud_expander' onclick=\"$('#hud_system_services_details').slideToggle('fast');\"><span class='fas fa-ellipsis-h'></span></span>";
+	echo "<span class='hud_expander' onclick=\"ui_effects.slide_toggle('hud_system_services_details', 200);\"><span class='fas fa-ellipsis-h'></span></span>";
 }
 echo "</div>\n";

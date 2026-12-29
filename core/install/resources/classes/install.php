@@ -103,6 +103,29 @@ class install {
 			system('mkdir -p ' . $config_path);
 		}
 
+		//remove line breaks from the submitted values to prevent injection of additional config settings
+		$this->database_host = str_replace(array("\r", "\n"), '', (string) $this->database_host);
+		$this->database_port = str_replace(array("\r", "\n"), '', (string) $this->database_port);
+		$this->database_name = str_replace(array("\r", "\n"), '', (string) $this->database_name);
+		$this->database_username = str_replace(array("\r", "\n"), '', (string) $this->database_username);
+		$this->database_password = str_replace(array("\r", "\n"), '', (string) $this->database_password);
+
+		//the port is used in the database connection string, it must be a number
+		if ($this->database_port !== '' && !preg_match('/^[0-9]+$/', $this->database_port)) {
+			$this->message = "Database port must be a number.\n";
+			return false;
+		}
+
+		//these values are written unquoted to the config file and used in the database connection string,
+		//reject values that would break the file, add settings to it, or inject connection parameters
+		$unsafe_values = array($this->database_host, $this->database_name, $this->database_username);
+		foreach ($unsafe_values as $value) {
+			if (preg_match('/[\\"\'&();=^\|~#$ \x00-\x1f\x7f]/', $value)) {
+				$this->message = "Invalid characters in the database settings.\n";
+				return false;
+			}
+		}
+
 		//build the config file
 		$conf = "\n";
 		$conf .= "#database system settings\n";
@@ -126,6 +149,9 @@ class install {
 		$conf .= "temp.dir = /tmp\n";
 		$conf .= "php.dir = " . $php_dir . "\n";
 		$conf .= "php.bin = php\n";
+		$conf .= "\n";
+		$conf .= "#security settings\n";
+		$conf .= "security.header.content_security_policy.frame_ancestors\n";
 		$conf .= "\n";
 		$conf .= "#session settings\n";
 		$conf .= "session.cookie_httponly = true\n";

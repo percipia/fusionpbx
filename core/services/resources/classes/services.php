@@ -138,7 +138,7 @@ class services {
 			$x = 0;
 			foreach ($records as $record) {
 				// Add to the array
-				if ($record['checked'] == 'true' && is_uuid($record['uuid'])) {
+				if (is_array($record) && ($record['checked'] ?? '') == 'true' && is_uuid($record['uuid'] ?? '')) {
 					$array[$this->table][$x][$this->name.'_uuid'] = $record['uuid'];
 				}
 
@@ -193,7 +193,7 @@ class services {
 			$services = '';
 			// Get current toggle state
 			foreach($records as $record) {
-				if ($record['checked'] == 'true' && is_uuid($record['uuid'])) {
+				if (is_array($record) && ($record['checked'] ?? '') == 'true' && is_uuid($record['uuid'] ?? '')) {
 					$uuids[] = "'".$record['uuid']."'";
 				}
 			}
@@ -267,7 +267,7 @@ class services {
 			$uuids = [];
 			// Get current reload state
 			foreach($records as $record) {
-				if ($record['checked'] == 'true' && is_uuid($record['uuid'])) {
+				if (is_array($record) && ($record['checked'] ?? '') == 'true' && is_uuid($record['uuid'] ?? '')) {
 					$uuids[] = "'".$record['uuid']."'";
 				}
 			}
@@ -641,12 +641,13 @@ class services {
 					}
 
 					// Install the service
-					system("cp " . $service_file . " /usr/local/etc/rc.d/".$service_name);
-					system("sysrc " . $service_name . "_enable=\"YES\"");
-					system("chmod 755 /usr/local/etc/rc.d/" . $service_name);
+					$service_name = preg_replace('/[^a-zA-Z0-9_-]/', '', $service_name);
+					system("cp " . escapeshellarg($service_file) . " /usr/local/etc/rc.d/" . escapeshellarg($service_name));
+					system("sysrc " . escapeshellarg($service_name) . "_enable=YES");
+					system("chmod 755 /usr/local/etc/rc.d/" . escapeshellarg($service_name));
 
 					// Start the service
-					system("service ".escapeshellarg(service_name). "start");
+					system("service " . escapeshellarg($service_name) . " start");
 				}
 			}
 		}
@@ -813,10 +814,10 @@ class services {
 
 			// Run the stop command
 			if (stristr(PHP_OS, 'Linux')) {
-				system("systemctl stop ".escapeshellarg($service['name']));
+				system("systemctl stop ".escapeshellarg($service_name));
 			}
 			if (stristr(PHP_OS, 'BSD')) {
-				system("service ".escapeshellarg($service['name']). "stop");
+				system("service ".escapeshellarg($service_name). "stop");
 			}
 		}
 	}
@@ -891,7 +892,7 @@ class services {
 	public function is_running(string $name): array {
 		$name = escapeshellarg($name);
 		$command = "ps -aux | grep $name | grep -v grep | awk '{print \$2}' | head -n 1";
-		$pid = trim(shell_exec($command ?? ''));
+		$pid = trim(shell_exec($command) ?? '');
 		if ($pid && is_numeric($pid)) {
 			$command = "ps -p $pid -o etime= | tr -d '\n'";
 			$etime = trim(shell_exec($command) ?? '');

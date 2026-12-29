@@ -2,12 +2,10 @@
 
 //includes files
 require_once dirname(__DIR__, 4) . "/resources/require.php";
-
-//check permisions
 require_once "resources/check_auth.php";
-if (permission_exists('system_view_network')) {
-	//access granted
-} else {
+
+//check permissions
+if (!permission_exists('system_view_network')) {
 	return;
 }
 
@@ -53,8 +51,8 @@ echo "</span>\n";
 
 		// Use your theme colors: [main, accent1, accent2]
 		const dashboard_network_usage_chart_main_color = [
-			'<?php echo($settings->get('theme', 'dashboard_network_usage_chart_main_color', [0 => '#03c04a'])[0]); ?>',  // green default
-			'<?php echo($settings->get('theme', 'dashboard_network_usage_chart_main_color', [1 => '#ff9933'])[1]); ?>'   // orange default
+			<?php echo json_encode((string) ($settings->get('theme', 'dashboard_network_usage_chart_main_color', [0 => '#03c04a'])[0]), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>,  // green default
+			<?php echo json_encode((string) ($settings->get('theme', 'dashboard_network_usage_chart_main_color', [1 => '#ff9933'])[1]), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>   // orange default
 		];
 
 		function format_bitrate(v) {
@@ -152,9 +150,9 @@ echo "</span>\n";
 				}
 			}
 		};
-		
+
 		window.system_network_status_chart = new Chart(ctx, chartConfig);
-		
+
 		if (window.system_network_status_chart.tooltip) {
 			window.system_network_status_chart.tooltip._chart = window.system_network_status_chart;
 		}

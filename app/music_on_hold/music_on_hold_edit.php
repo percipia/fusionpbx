@@ -47,6 +47,31 @@
 		$action = "add";
 	}
 
+//verify the music on hold record belongs to the current domain unless the user is allowed to access all domains
+	if (!permission_exists('music_on_hold_all')) {
+		$checked_uuids = [];
+		if (!empty($music_on_hold_uuid) && is_uuid($music_on_hold_uuid)) {
+			$checked_uuids[] = $music_on_hold_uuid;
+		}
+		if (is_uuid($_POST["music_on_hold_uuid"] ?? '')) {
+			$checked_uuids[] = $_POST["music_on_hold_uuid"];
+		}
+		foreach ($checked_uuids as $checked_uuid) {
+			$sql = "select music_on_hold_uuid from v_music_on_hold ";
+			$sql .= "where (domain_uuid = :domain_uuid or domain_uuid is null) ";
+			$sql .= "and music_on_hold_uuid = :music_on_hold_uuid ";
+			$parameters['domain_uuid'] = $_SESSION['domain_uuid'];
+			$parameters['music_on_hold_uuid'] = $checked_uuid;
+			$row = $database->select($sql, $parameters, 'row');
+			if (empty($row)) {
+				echo "access denied";
+				exit;
+			}
+			unset($sql, $parameters, $row);
+		}
+		unset($checked_uuids);
+	}
+
 //get http post variables and set them to php variables
 	if (count($_POST) > 0) {
 		if (permission_exists('music_on_hold_domain')) {
@@ -123,7 +148,6 @@
 				}
 
 				if (is_array($array) && @sizeof($array) != 0) {
-
 					//add common array elements
 						if (permission_exists('music_on_hold_domain')) {
 							$array['music_on_hold'][0]['domain_uuid'] = is_uuid($domain_uuid) ? $domain_uuid : null;
@@ -162,7 +186,6 @@
 					//redirect the user
 						header("Location: music_on_hold.php");
 						exit;
-
 				}
 			}
 
@@ -349,7 +372,7 @@
 	echo "	".$text['label-chime_list']."\n";
 	echo "</td>\n";
 	echo "<td class='vtable' align='left'>\n";
-	echo "	<select name='music_on_hold_chime_list' class='formfld' style='width: 350px;' ".((permission_exists('music_on_hold_path')) ? "onchange='changeToInput(this);'" : null).">\n";
+	echo "	<select name='music_on_hold_chime_list' class='formfld searchable_select' style='width: 350px;' ".((permission_exists('music_on_hold_path')) ? "onchange='changeToInput(this);'" : null).">\n";
 	echo "		<option value=''></option>\n";
 	//misc optgroup
 		/*

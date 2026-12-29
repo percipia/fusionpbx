@@ -109,17 +109,36 @@
 				}
 			}
 
+		//reject a stream that was not found in the accessible records
+			if (empty($stream_path)) {
+				http_response_code(404);
+				exit;
+			}
+
 		//replace the sounds_dir variable in the path
 			$stream_path = str_replace('$${sounds_dir}', $settings->get('switch', 'sounds'), $stream_path);
 			$stream_path = str_replace('..', '', $stream_path);
 
 		//get the file and sanitize it
-			$stream_file = basename($_GET['file']);
-			$search = array('..', '/', ':');
+			$stream_file = basename(is_string($_GET['file'] ?? null) ? $_GET['file'] : '');
+			$search = array('..', '/', '\\', ':', "\0");
 			$stream_file = str_replace($search, '', $stream_file);
+			if (empty($stream_file)) {
+				http_response_code(404);
+				exit;
+			}
 
 		//join the path and file name
 			$stream_full_path = path_join($stream_path, $stream_file);
+
+		//make sure the resolved path stays inside the music on hold directory, also blocks symlinks
+			$stream_path = realpath($stream_path);
+			$stream_full_path = realpath($stream_full_path);
+			if ($stream_path === false || $stream_full_path === false || is_file($stream_full_path) === false
+				|| strpos($stream_full_path, $stream_path.'/') !== 0) {
+				http_response_code(404);
+				exit;
+			}
 
 		//download the file
 			if (file_exists($stream_full_path)) {
@@ -139,7 +158,7 @@
 						case "ogg" : header("Content-Type: audio/ogg"); break;
 					}
 				}
-				header('Content-Disposition: attachment; filename="'.$stream_file.'"');
+				header('Content-Disposition: attachment; filename="'.addcslashes($stream_file, "\"\\").'"');
 				header("Cache-Control: no-cache, must-revalidate"); // HTTP/1.1
 				header("Expires: Sat, 26 Jul 1997 05:00:00 GMT"); // Date in the past
 				if (!empty($_GET['t']) && $_GET['t'] == "bin") {
@@ -159,6 +178,7 @@
 
 //upload music on hold file
 	if (!empty($_POST['action']) && $_POST['action'] == 'upload'
+		&& permission_exists('music_on_hold_add')
 		&& !empty($_FILES)
 		&& is_uploaded_file($_FILES['file']['tmp_name'])
 		) {
@@ -391,13 +411,14 @@
 	echo "	<div class='heading'><b>".$text['title-music_on_hold']."</b></div>\n";
 	echo "	<div class='actions'>\n";
 	if (permission_exists('music_on_hold_add')) {
-		$modify_add_action = empty($streams) || @sizeof($streams) == 0 ? "name_mode('new'); $('#btn_select').hide();" : null; //hide categories select box when none exist
+		$modify_add_action = empty($streams) || @sizeof($streams) == 0 ? "name_mode('new'); document.getElementById('btn_select').style.display = 'none';" : null; //hide categories select box when none exist
 		echo 	"<form id='form_upload' class='inline' method='post' enctype='multipart/form-data'>\n";
 		echo 	"<input name='action' type='hidden' value='upload'>\n";
 		echo 	"<input type='hidden' name='".$token['name']."' value='".$token['hash']."'>\n";
-		echo button::create(['type'=>'button','label'=>$text['button-add'],'icon'=>$settings->get('theme', 'button_icon_add'),'id'=>'btn_add','onclick'=>"$(this).fadeOut(250, function(){ ".$modify_add_action." $('span#form_upload').fadeIn(250); });"]);
-		echo 	"<span id='form_upload' style='display: none;'>";
-		echo button::create(['label'=>$text['button-cancel'],'icon'=>$settings->get('theme', 'button_icon_cancel'),'type'=>'button','id'=>'btn_upload_cancel','onclick'=>"$('span#form_upload').fadeOut(250, function(){ name_mode('select'); document.getElementById('form_upload').reset(); $('#btn_add').fadeIn(250) });"]);
+		echo button::create(['type'=>'button','label'=>$text['button-add'],'icon'=>$settings->get('theme', 'button_icon_add'),'id'=>'btn_add','onclick'=>"ui_effects.fade_out(this, 250, function(){ ".$modify_add_action." ui_effects.fade_in('span_form_upload', 250); });"]);
+		echo button::create(['type'=>'button','label'=>$text['button-map'],'icon'=>$settings->get('theme', 'button_icon_map'),'id'=>'btn_back','style'=>'margin-right: 15px;','link'=>'music_on_hold_map.php']);
+		echo 	"<span id='span_form_upload' style='display: none;'>";
+		echo button::create(['label'=>$text['button-cancel'],'icon'=>$settings->get('theme', 'button_icon_cancel'),'type'=>'button','id'=>'btn_upload_cancel','onclick'=>"ui_effects.fade_out('span_form_upload', 250, function(){ name_mode('select'); document.getElementById('form_upload').reset(); ui_effects.fade_in('btn_add', 250) });"]);
 		//name (category)
 			echo 	"<select name='name' id='name_select' class='formfld' style='width: auto; margin: 0;'>\n";
 			echo "		<option value='' selected='selected' disabled='disabled'>".$text['label-category']."</option>\n";

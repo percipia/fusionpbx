@@ -27,6 +27,12 @@
 
 //includes files
 	require_once  dirname(__DIR__, 4) . "/resources/require.php";
+	require_once "resources/check_auth.php";
+
+//check permissions
+	if (!permission_exists('ring_group_view')) {
+		return;
+	}
 
 //convert to a key
 	$widget_key = str_replace(' ', '_', strtolower($widget_name));
@@ -74,12 +80,36 @@
 		foreach ($_POST['ring_groups'] as $row) {
 			//build array
 				if (is_uuid($row['ring_group_uuid'])) {
+					//verify the ring group is in the current domain and assigned to the user when not allowed all domains
+					if (permission_exists('ring_group_domain') || permission_exists('ring_group_all')) {
+						$sql = "select ring_group_uuid from v_ring_groups ";
+						$sql .= "where domain_uuid = :domain_uuid ";
+						$sql .= "and ring_group_uuid = :ring_group_uuid ";
+						$parameters['domain_uuid'] = $domain_uuid;
+					}
+					else {
+						$sql = "select r.ring_group_uuid from v_ring_groups as r, v_ring_group_users as u ";
+						$sql .= "where r.domain_uuid = :domain_uuid ";
+						$sql .= "and r.ring_group_uuid = u.ring_group_uuid ";
+						$sql .= "and u.user_uuid = :user_uuid ";
+						$sql .= "and r.ring_group_uuid = :ring_group_uuid ";
+						$parameters['domain_uuid'] = $_SESSION['user']['domain_uuid'];
+						$parameters['user_uuid'] = $_SESSION['user']['user_uuid'];
+					}
+					$parameters['ring_group_uuid'] = $row['ring_group_uuid'];
+					$row_owned = $database->select($sql, $parameters, 'row');
+					if (empty($row_owned)) {
+						continue;
+					}
+					unset($sql, $parameters, $row_owned);
+
 					$array['ring_groups'][$x]['ring_group_uuid'] = $row['ring_group_uuid'];
 					$array['ring_groups'][$x]['ring_group_forward_enabled'] = $row['ring_group_forward_enabled'] == 'true' && $row['ring_group_forward_destination'] != '' ? 'true' : 'false';
 					$array['ring_groups'][$x]['ring_group_forward_destination'] = $row['ring_group_forward_destination'];
+
+					//increment counter
+						$x++;
 				}
-			//increment counter
-				$x++;
 		}
 
 		if (is_array($array) && sizeof($array) != 0) {
@@ -152,7 +182,7 @@
 //ring group forward
 	echo "<div class='hud_box'>\n";
 
-	echo "	<div class='hud_content' ".($widget_details_state == "disabled" ?: "onclick=\"$('#hud_ring_group_forward_details').slideToggle('fast');\"").">\n";
+	echo "	<div class='hud_content' ".($widget_details_state == "disabled" ?: "onclick=\"ui_effects.slide_toggle('hud_ring_group_forward_details', 200);\"").">\n";
 	echo "		<span class='hud_title'>".escape($widget_label)."</span>\n";
 
 //doughnut chart
@@ -160,7 +190,7 @@
 		echo "	<div class='hud_chart' style='width: 275px;'><canvas id='ring_group_forward_chart'></canvas></div>\n";
 
 		echo "<script>\n";
-		echo "	const ring_group_forward_chart = new Chart(\n";
+		echo "	window.ring_group_forward_chart = new Chart(\n";
 		echo "		document.getElementById('ring_group_forward_chart').getContext('2d'),\n";
 		echo "		{\n";
 		echo "			type: 'doughnut',\n";
@@ -218,6 +248,9 @@
 		echo "			}]\n";
 		echo "		}\n";
 		echo "	);\n";
+		echo "	if (window.ring_group_forward_chart.tooltip) {\n";
+		echo "		window.ring_group_forward_chart.tooltip._chart = window.ring_group_forward_chart;\n";
+		echo "	}\n";
 		echo "</script>\n";
 	}
 	if ($widget_chart_type == "number") {
@@ -297,7 +330,7 @@
 			echo "</form>\n";
 		}
 
-		echo "<span class='hud_expander' onclick=\"$('#hud_ring_group_forward_details').slideToggle('fast');\"><span class='fas fa-ellipsis-h'></span></span>";
+		echo "<span class='hud_expander' onclick=\"ui_effects.slide_toggle('hud_ring_group_forward_details', 200);\"><span class='fas fa-ellipsis-h'></span></span>";
 	}
 	echo "</div>\n";
 

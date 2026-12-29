@@ -41,39 +41,13 @@ abstract class system_information {
 	abstract protected function get_service_identifier(string $file): string;
 	abstract protected function select_preferred_service_file(array $module_files): ?string;
 
+	/**
+	 * Returns the system load average.
+	 *
+	 * @return array Three most recent one-minute load averages.
+	 */
 	public function get_load_average() {
 		return sys_getloadavg();
-	}
-
-	public static function new(): ?system_information {
-
-		// Compatibility with PHP 7.1 and below
-		if (!defined('PHP_OS_FAMILY')) {
-			if (stripos(PHP_OS, 'linux') === 0) {
-				define('PHP_OS_FAMILY', 'Linux');
-			} elseif (stripos(PHP_OS, 'bsd') !== false) {
-				define('PHP_OS_FAMILY', 'BSD');
-			} elseif (stripos(PHP_OS, 'dar') === 0) {
-				define('PHP_OS_FAMILY', 'Darwin');
-			} elseif (stripos(PHP_OS, 'sunos') === 0) {
-				define('PHP_OS_FAMILY', 'Solaris');
-			} elseif (stripos(PHP_OS, 'win') === 0) {
-				define('PHP_OS_FAMILY', 'Windows');
-			} else {
-				define('PHP_OS_FAMILY', 'Unknown');
-			}
-		}
-
-		// Determine the class name based on the OS family
-		$class = strtolower(PHP_OS_FAMILY) . '_system_information';
-
-		if (class_exists($class)) {
-			// linux_system_information or bsd_system_information object
-			return new $class();
-		}
-
-		// Unsupported OS
-		return null;
 	}
 
 	/**
@@ -109,4 +83,38 @@ abstract class system_information {
 		return $services;
 	}
 
+	/**
+	 * Returns a system information object based on the underlying operating system.
+	 *
+	 * @return ?system_information The system information object for the current OS, or null if not supported.
+	 */
+	public static function new(): ?system_information {
+		// Compatibility with PHP 7.1 and below
+		if (!defined('PHP_OS_FAMILY')) {
+			if (stripos(PHP_OS, 'linux') === 0) {
+				define('PHP_OS_FAMILY', 'Linux');
+			} elseif (stripos(PHP_OS, 'bsd') !== false) {
+				define('PHP_OS_FAMILY', 'BSD');
+			} elseif (stripos(PHP_OS, 'dar') === 0) {
+				define('PHP_OS_FAMILY', 'Darwin');
+			} elseif (stripos(PHP_OS, 'sunos') === 0) {
+				define('PHP_OS_FAMILY', 'Solaris');
+			} elseif (stripos(PHP_OS, 'win') === 0) {
+				define('PHP_OS_FAMILY', 'Windows');
+			} else {
+				define('PHP_OS_FAMILY', 'Unknown');
+			}
+		}
+
+		// Determine the class name based on the OS family
+		$class = strtolower(PHP_OS_FAMILY) . '_system_information';
+
+		if (class_exists($class)) {
+			// linux_system_information or bsd_system_information object
+			return new $class();
+		}
+
+		// Unsupported OS
+		return null;
+	}
 }

@@ -94,20 +94,23 @@
 		$view->assign('domain_menu', escape($settings->get('domain', 'menu')));
 	//time format
 		$view->assign('time_format', escape($settings->get('domain', 'time_format')));
+	//language
+		$view->assign('language_code', escape(explode('-', $settings->get('domain', 'language', 'en-us'))[0]));
 	//domain json token
 		$view->assign('domain_json_token_name', $domain_json_token['name']);
 		$view->assign('domain_json_token_hash', $domain_json_token['hash']);
 	//theme settings
-		if (is_array($_SESSION['theme']) && @sizeof($_SESSION['theme']) != 0) {
+		$theme_settings = $settings->get('theme');
+		if (is_array($theme_settings) && !empty($theme_settings)) {
 			//load into array
-				foreach ($_SESSION['theme'] as $subcategory => $setting) {
+				foreach ($theme_settings as $subcategory => $setting) {
 					switch($subcategory) {
 						//exceptions
 							case 'favicon':
 							case 'custom_css':
-								if ($setting['text'] != '') {
-									$tmp_url = parse_url($setting['text']);
-									$tmp_path = pathinfo($setting['text']);
+								if (!empty($setting) && !is_array($setting)) {
+									$tmp_url = parse_url($setting);
+									$tmp_path = pathinfo($setting);
 									if (
 										is_array($tmp_url) && @sizeof($tmp_url) != 0 &&
 										is_array($tmp_path) && @sizeof($tmp_path) != 0 &&
@@ -115,24 +118,21 @@
 											(!empty($tmp_url['scheme']) && $tmp_url['scheme'].'://'.$tmp_url['host'].$tmp_url['path'] == $tmp_path['dirname'].'/'.$tmp_path['filename'].'.'.$tmp_path['extension']) //is url
 											|| $tmp_url['path'] == $tmp_path['dirname'].'/'.$tmp_path['filename'].'.'.$tmp_path['extension'] //is path
 										)) {
-										$settings_array['theme'][$subcategory] = $setting['text'];
+										$settings_array['theme'][$subcategory] = $setting;
 									}
 									unset($tmp_url, $tmp_path);
 								}
 								break;
 						//otherwise
 							default:
-								if (isset($setting['text']) && $setting['text'] != '') {
-									$settings_array['theme'][$subcategory] = str_replace('&lowbar;','_',escape($setting['text']));
+								if (is_array($setting)) {
+									$settings_array['theme'][$subcategory] = $setting;
 								}
-								else if (isset($setting['numeric']) && is_numeric($setting['numeric'])) {
-									$settings_array['theme'][$subcategory] = $setting['numeric'];
+								elseif (is_bool($setting)) {
+									$settings_array['theme'][$subcategory] = $setting;
 								}
-								else if (isset($setting['boolean'])) {
-									$settings_array['theme'][$subcategory] = $setting['boolean'] == 'true' ? true : false;
-								}
-								else {
-									$settings_array['theme'][$subcategory] = escape($setting);
+								elseif ($setting != '') {
+									$settings_array['theme'][$subcategory] = str_replace('&lowbar;','_',escape($setting));
 								}
 					}
 				}
@@ -154,8 +154,8 @@
 				$view->assign('settings', $settings_array);
 		}
 	//background video
-		if (!empty($_SESSION['theme']['background_video']) && is_array($_SESSION['theme']['background_video'])) {
-			$view->assign('background_video', $_SESSION['theme']['background_video'][0]);
+		if (!empty($settings->get('theme', 'background_video')) && is_array($settings->get('theme', 'background_video'))) {
+			$view->assign('background_video', $settings->get('theme', 'background_video')[0]);
 		}
 	//document title
 		if (!empty($settings->get('theme', 'title')) && $settings->get('theme', 'title') != '') {
@@ -179,8 +179,8 @@
 	//domain count
 		$view->assign('domain_count', $domain_count);
 	//domain selector row background colors
-		$view->assign('domain_selector_background_color_1', !empty($_SESSION['theme']['domain_inactive_background_color'][0]) != '' ? $_SESSION['theme']['domain_inactive_background_color'][0] : '#eaedf2');
-		$view->assign('domain_selector_background_color_2', !empty($_SESSION['theme']['domain_inactive_background_color'][1]) != '' ? $_SESSION['theme']['domain_inactive_background_color'][1] : '#ffffff');
+		$view->assign('domain_selector_background_color_1', !empty($settings->get('theme', 'domain_inactive_background_color')[0]) != '' ? $settings->get('theme', 'domain_inactive_background_color')[0] : '#eaedf2');
+		$view->assign('domain_selector_background_color_2', !empty($settings->get('theme', 'domain_inactive_background_color')[1]) != '' ? $settings->get('theme', 'domain_inactive_background_color')[1] : '#ffffff');
 		$view->assign('domain_active_background_color', !empty($settings->get('theme', 'domain_active_background_color')) ? $settings->get('theme', 'domain_active_background_color') : '#eeffee');
 	//domain list
 		$view->assign('domains', $domains);
@@ -199,9 +199,9 @@
 				case 'side':
 					$view->assign('menu_side_state', (!empty($settings->get('theme', 'menu_side_state')) && $settings->get('theme', 'menu_side_state') != '' ? $settings->get('theme', 'menu_side_state') : 'expanded'));
 					if ($settings->get('theme', 'menu_side_state') != 'hidden') {
-						$menu_side_toggle = $settings->get('theme', 'menu_side_toggle') == 'hover' ? " onmouseenter=\"clearTimeout(menu_side_contract_timer); if ($('#menu_side_container').width() < 100) { menu_side_expand_start(); }\" onmouseleave=\"clearTimeout(menu_side_expand_timer); if ($('#menu_side_container').width() > 100 && $('#menu_side_state_current').val() != 'expanded') { menu_side_contract_start(); }\"" : null;
+						$menu_side_toggle = $settings->get('theme', 'menu_side_toggle') == 'hover' ? " onmouseenter=\"clearTimeout(menu_side_contract_timer); if (document.getElementById('menu_side_container').offsetWidth < 100) { menu_side_expand_start(); }\" onmouseleave=\"clearTimeout(menu_side_expand_timer); if (document.getElementById('menu_side_container').offsetWidth > 100 && document.getElementById('menu_side_state_current').value != 'expanded') { menu_side_contract_start(); }\"" : null;
 					}
-					$container_open = "<div id='menu_side_container' style='width: ".(in_array($settings->get('theme', 'menu_side_state'), ['expanded','hidden']) ? ($settings->get('theme', 'menu_side_width_expanded') ?? 225) : ($settings->get('theme', 'menu_side_width_contracted') ?? 60))."px; ".($settings->get('theme', 'menu_side_state') == 'hidden' ? "display: none;'" : "' class='hide-xs'").$menu_side_toggle." >\n";
+					$container_open = "<div id='menu_side_container' role='navigation' style='width: ".(in_array($settings->get('theme', 'menu_side_state'), ['expanded','hidden']) ? ($settings->get('theme', 'menu_side_width_expanded') ?? 225) : ($settings->get('theme', 'menu_side_width_contracted') ?? 60))."px; ".($settings->get('theme', 'menu_side_state') == 'hidden' ? "display: none;'" : "' class='hide-xs'").$menu_side_toggle." >\n";
 					$menu = new menu;
 					$menu->text = $text;
 					$menu_html = $menu->menu_vertical($_SESSION['menu']['array']);

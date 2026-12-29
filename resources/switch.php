@@ -165,46 +165,50 @@ function save_gateway_xml() {
 							if (empty($profile)) {
 								$profile = "external";
 							}
+						//skip gateways with a profile that cannot be safely used as a directory name
+							if ($profile === '.' || $profile === '..' || basename($profile) !== $profile) {
+								continue;
+							}
 						//open the xml file
 							$fout = fopen($settings->get('switch', 'sip_profiles')."/".$profile."/v_".strtolower($row['gateway_uuid']).".xml","w");
 						//build the xml
 							$xml .= "<include>\n";
 							$xml .= "    <gateway name=\"" . strtolower($row['gateway_uuid']) . "\">\n";
 							if (!empty($row['username'])) {
-								$xml .= "      <param name=\"username\" value=\"" . $row['username'] . "\"/>\n";
+								$xml .= "      <param name=\"username\" value=\"" . xml::escape($row['username']) . "\"/>\n";
 							}
 							if (!empty($row['distinct_to'])) {
-								$xml .= "      <param name=\"distinct-to\" value=\"" . $row['distinct_to'] . "\"/>\n";
+								$xml .= "      <param name=\"distinct-to\" value=\"" . xml::escape($row['distinct_to']) . "\"/>\n";
 							}
 							if (!empty($row['auth_username'])) {
-								$xml .= "      <param name=\"auth-username\" value=\"" . $row['auth_username'] . "\"/>\n";
+								$xml .= "      <param name=\"auth-username\" value=\"" . xml::escape($row['auth_username']) . "\"/>\n";
 							}
 							if (!empty($row['password'])) {
-								$xml .= "      <param name=\"password\" value=\"" . $row['password'] . "\"/>\n";
+								$xml .= "      <param name=\"password\" value=\"" . xml::escape($row['password']) . "\"/>\n";
 							}
 							if (!empty($row['realm'])) {
-								$xml .= "      <param name=\"realm\" value=\"" . $row['realm'] . "\"/>\n";
+								$xml .= "      <param name=\"realm\" value=\"" . xml::escape($row['realm']) . "\"/>\n";
 							}
 							if (!empty($row['from_user'])) {
-								$xml .= "      <param name=\"from-user\" value=\"" . $row['from_user'] . "\"/>\n";
+								$xml .= "      <param name=\"from-user\" value=\"" . xml::escape($row['from_user']) . "\"/>\n";
 							}
 							if (!empty($row['from_domain'])) {
-								$xml .= "      <param name=\"from-domain\" value=\"" . $row['from_domain'] . "\"/>\n";
+								$xml .= "      <param name=\"from-domain\" value=\"" . xml::escape($row['from_domain']) . "\"/>\n";
 							}
 							if (!empty($row['proxy'])) {
-								$xml .= "      <param name=\"proxy\" value=\"" . $row['proxy'] . "\"/>\n";
+								$xml .= "      <param name=\"proxy\" value=\"" . xml::escape($row['proxy']) . "\"/>\n";
 							}
 							if (!empty($row['register_proxy'])) {
-								$xml .= "      <param name=\"register-proxy\" value=\"" . $row['register_proxy'] . "\"/>\n";
+								$xml .= "      <param name=\"register-proxy\" value=\"" . xml::escape($row['register_proxy']) . "\"/>\n";
 							}
 							if (!empty($row['outbound_proxy'])) {
-								$xml .= "      <param name=\"outbound-proxy\" value=\"" . $row['outbound_proxy'] . "\"/>\n";
+								$xml .= "      <param name=\"outbound-proxy\" value=\"" . xml::escape($row['outbound_proxy']) . "\"/>\n";
 							}
 							if (!empty($row['expire_seconds'])) {
-								$xml .= "      <param name=\"expire-seconds\" value=\"" . $row['expire_seconds'] . "\"/>\n";
+								$xml .= "      <param name=\"expire-seconds\" value=\"" . xml::escape($row['expire_seconds']) . "\"/>\n";
 							}
 							if (!empty($row['register'])) {
-								$xml .= "      <param name=\"register\" value=\"" . $row['register'] . "\"/>\n";
+								$xml .= "      <param name=\"register\" value=\"" . xml::escape($row['register']) . "\"/>\n";
 							}
 
 							if (!empty($row['register_transport'])) {
@@ -219,37 +223,37 @@ function save_gateway_xml() {
 									$xml .= "      <param name=\"register-transport\" value=\"tls\"/>\n";
 									break;
 								default:
-									$xml .= "      <param name=\"register-transport\" value=\"" . $row['register_transport'] . "\"/>\n";
+									$xml .= "      <param name=\"register-transport\" value=\"" . xml::escape($row['register_transport']) . "\"/>\n";
 								}
 							}
 
 							if (!empty($row['contact_params'])) {
-								$xml .= "      <param name=\"contact-params\" value=\"" . $row['contact_params'] . "\"/>\n";
+								$xml .= "      <param name=\"contact-params\" value=\"" . xml::escape($row['contact_params']) . "\"/>\n";
 							}
 
 							if (!empty($row['retry_seconds'])) {
-								$xml .= "      <param name=\"retry-seconds\" value=\"" . $row['retry_seconds'] . "\"/>\n";
+								$xml .= "      <param name=\"retry-seconds\" value=\"" . xml::escape($row['retry_seconds']) . "\"/>\n";
 							}
 							if (!empty($row['extension'])) {
-								$xml .= "      <param name=\"extension\" value=\"" . $row['extension'] . "\"/>\n";
+								$xml .= "      <param name=\"extension\" value=\"" . xml::escape($row['extension']) . "\"/>\n";
 							}
 							if (!empty($row['ping'])) {
-								$xml .= "      <param name=\"ping\" value=\"" . $row['ping'] . "\"/>\n";
+								$xml .= "      <param name=\"ping\" value=\"" . xml::escape($row['ping']) . "\"/>\n";
 							}
 							if (!empty($row['context'])) {
-								$xml .= "      <param name=\"context\" value=\"" . $row['context'] . "\"/>\n";
+								$xml .= "      <param name=\"context\" value=\"" . xml::escape($row['context']) . "\"/>\n";
 							}
 							if (!empty($row['caller_id_in_from'])) {
-								$xml .= "      <param name=\"caller-id-in-from\" value=\"" . $row['caller_id_in_from'] . "\"/>\n";
+								$xml .= "      <param name=\"caller-id-in-from\" value=\"" . xml::escape($row['caller_id_in_from']) . "\"/>\n";
 							}
 							if (!empty($row['supress_cng'])) {
-								$xml .= "      <param name=\"supress-cng\" value=\"" . $row['supress_cng'] . "\"/>\n";
+								$xml .= "      <param name=\"supress-cng\" value=\"" . xml::escape($row['supress_cng']) . "\"/>\n";
 							}
 							if (!empty($row['sip_cid_type'])) {
-								$xml .= "      <param name=\"sip_cid_type\" value=\"" . $row['sip_cid_type'] . "\"/>\n";
+								$xml .= "      <param name=\"sip_cid_type\" value=\"" . xml::escape($row['sip_cid_type']) . "\"/>\n";
 							}
 							if (!empty($row['extension_in_contact'])) {
-								$xml .= "      <param name=\"extension-in-contact\" value=\"" . $row['extension_in_contact'] . "\"/>\n";
+								$xml .= "      <param name=\"extension-in-contact\" value=\"" . xml::escape($row['extension_in_contact']) . "\"/>\n";
 							}
 
 							$xml .= "    </gateway>\n";
@@ -289,54 +293,60 @@ function save_var_xml() {
 		return false;
 	}
 
-	//open the vars.xml file
-	$fout = fopen($switch_conf_dir."/vars.xml","w");
+	//get the server hostname
+	$hostname = gethostname();
 
-	//get the hostname
-	$hostname = trim(event_socket_request_cmd('api switchname'));
-	if (empty($hostname)) {
-		$hostname = trim(gethostname());
-	}
-	if (empty($hostname)) {
-		return;
-	}
+	//preset the variables
+	$prev_var_category = '';
+	$xml = '';
 
 	//build the xml
 	$sql = "select * from v_vars ";
 	$sql .= "where var_enabled = true ";
+	$sql .= "and (var_hostname is null or var_hostname = :hostname) ";
 	$sql .= "order by var_category, var_order asc ";
-	$variables = $database->select($sql, null, 'all');
-	$prev_var_category = '';
-	$xml = '';
+	$parameters['hostname'] = $hostname;
+	$variables = $database->select($sql, $parameters, 'all');
 	if (!empty($variables)) {
 		foreach ($variables as $row) {
 			if ($row['var_category'] != 'Provision') {
-				if ($prev_var_category != $row['var_category']) {
-					$xml .= "\n<!-- ".$row['var_category']." -->\n";
-				}
 				if (empty($row['var_command'])) { $row['var_command'] = 'set'; }
 				if ($row['var_category'] == 'Exec-Set') { $row['var_command'] = 'exec-set'; }
-				if (empty($row['var_hostname'])) {
-					$xml .= "<X-PRE-PROCESS cmd=\"".$row['var_command']."\" data=\"".$row['var_name']."=".$row['var_value']."\" />\n";
-				} elseif ($row['var_hostname'] == $hostname) {
-					$xml .= "<X-PRE-PROCESS cmd=\"".$row['var_command']."\" data=\"".$row['var_name']."=".$row['var_value']."\" />\n";
+
+				//skip variables with a command or name that cannot be safely written into the configuration
+				if (!in_array($row['var_command'], ['set', 'unset', 'exec-set'], true) || !preg_match('/^[a-zA-Z0-9_.\-]+$/D', (string) $row['var_name'])) {
+					continue;
 				}
+
+				if ($prev_var_category != $row['var_category']) {
+					$xml .= "\n<!-- ".xml::escape($row['var_category'])." -->\n";
+				}
+
+				//escape the value, FreeSWITCH variable syntax such as $${hold_music} is preserved
+				$xml .= "<X-PRE-PROCESS cmd=\"".$row['var_command']."\" data=\"".xml::escape($row['var_name'])."=".xml::escape((string) $row['var_value'])."\" />\n";
 			}
 			$prev_var_category = $row['var_category'];
 		}
 	}
 	$xml .= "\n";
-	fwrite($fout, $xml);
-	unset($sql, $variables, $xml);
-	fclose($fout);
+	unset($sql, $variables);
+
+	//write the file to the file system if it fails show the error
+	if (file_put_contents($switch_conf_dir."/vars.xml", $xml) === false) {
+		$last_error_message = error_get_last()['message'] ?? 'Failed to write to file';
+		$last_error_file = error_get_last()['file'] ?? '';
+		$last_error_line = error_get_last()['line'] ?? '';
+		if (is_cli()) {
+			echo "Error: " . $last_error_file . " (line " . $last_error_line . "): " . $last_error_message . "\n";
+			return;
+		}
+		else {
+			message::add($last_error_file . " (line " . $last_error_line . "): " . $last_error_message, 'negative');
+		}
+	}
 
 	//apply settings
 	$_SESSION["reload_xml"] = true;
-
-	//$cmd = "api reloadxml";
-	//event_socket_request_cmd($cmd);
-	//unset($cmd);
-
 }
 
 /**
@@ -395,7 +405,7 @@ function outbound_route_to_bridge($domain_uuid, $destination_number, array $chan
 	$sql .= "and dd.dialplan_detail_type not in ('set', 'unset', 'export', 'limit', '\${user_exists}') ";
 	$sql .= "and d.dialplan_enabled = true ";
 	$sql .= "and (dd.dialplan_detail_enabled = true or dd.dialplan_detail_enabled is null) ";
-	$sql .= "order by d.domain_uuid, d.dialplan_uuid, d.dialplan_order, dd.dialplan_detail_order ";
+	$sql .= "order by d.domain_uuid, d.dialplan_order, d.dialplan_uuid, dd.dialplan_detail_order ";
 	$parameters['hostname'] = $hostname;
 	$result = $database->select($sql, $parameters, 'all');
 	unset($sql, $parameters);
@@ -887,49 +897,21 @@ if (!function_exists('switch_conf_xml')) {
 			}
 			$file_contents = file_get_contents($path."/autoload_configs/switch.conf.xml");
 
-		//prepare the php variables
-			if (strtoupper(substr(PHP_OS, 0, 3)) === 'WIN') {
-				$php_bin = win_find_php('php.exe');
-				if (!$php_bin) { // relay on system path
-					$php_bin = 'php.exe';
-				}
-
-				$secure_path = path_join(dirname(__DIR__, 1), PROJECT_PATH, 'secure');
-
-				$v_mail_bat = path_join($secure_path, 'mailto.bat');
-				$v_mail_cmd = '@' .
-					'"' . str_replace('/', '\\', $php_bin) . '" ' .
-					'"' . str_replace('/', '\\', path_join($secure_path, 'v_mailto.php')) . '" ';
-
-				$fout = fopen($v_mail_bat, "w+");
-				fwrite($fout, $v_mail_cmd);
-				fclose($fout);
-
-				$v_mailer_app = '"' .  str_replace('/', '\\', $v_mail_bat) . '"';
-				$v_mailer_app_args = "";
-				unset($v_mail_bat, $v_mail_cmd, $secure_path, $php_bin, $fout);
-			}
-			else {
-				if (file_exists(PHP_BINDIR.'/php')) { define("PHP_BIN", "php"); }
-				$v_mailer_app = PHP_BINDIR."/".PHP_BIN." ".dirname(__DIR__, 1)."/secure/v_mailto.php";
-				$v_mailer_app_args = "-t";
-			}
+		//replace the values in the template
+			// $file_contents = str_replace("{mailer_app}", $mailer_app, $file_contents);
+			// unset ($v_mailer_app);
 
 		//replace the values in the template
-			$file_contents = str_replace("{v_mailer_app}", $v_mailer_app, $file_contents);
-			unset ($v_mailer_app);
-
-		//replace the values in the template
-			$file_contents = str_replace("{v_mailer_app_args}", $v_mailer_app_args, $file_contents);
-			unset ($v_mailer_app_args);
+			// $file_contents = str_replace("{mailer_app_args}", $v_mailer_app_args, $file_contents);
+			// unset ($v_mailer_app_args);
 
 		//write the XML config file
-			$fout = fopen($settings->get('switch', 'conf')."/autoload_configs/switch.conf.xml","w");
-			fwrite($fout, $file_contents);
-			fclose($fout);
+			// $fout = fopen($settings->get('switch', 'conf')."/autoload_configs/switch.conf.xml","w");
+			// fwrite($fout, $file_contents);
+			// fclose($fout);
 
 		//apply settings
-			$_SESSION["reload_xml"] = true;
+			// $_SESSION["reload_xml"] = true;
 	}
 }
 
@@ -1003,6 +985,11 @@ if (!function_exists('save_sip_profile_xml')) {
 					$sip_profile_name = $row['sip_profile_name'];
 					$sip_profile_enabled = $row['sip_profile_enabled'];
 
+					//skip profiles with a name that cannot be safely used as a file name
+					if ($sip_profile_name === '' || $sip_profile_name === '.' || $sip_profile_name === '..' || basename($sip_profile_name) !== $sip_profile_name) {
+						continue;
+					}
+
 					if (!$sip_profile_enabled) {
 						$fout = fopen($profile_dir.'/'.$sip_profile_name.".xml","w");
 						if ($fout) {
@@ -1028,7 +1015,7 @@ if (!function_exists('save_sip_profile_xml')) {
 						if (!empty($result_2)) {
 							$sip_profile_settings = '';
 							foreach ($result_2 as $row_2) {
-								$sip_profile_settings .= "		<param name=\"".$row_2["sip_profile_setting_name"]."\" value=\"".$row_2["sip_profile_setting_value"]."\"/>\n";
+								$sip_profile_settings .= "		<param name=\"".xml::escape($row_2["sip_profile_setting_name"])."\" value=\"".xml::escape($row_2["sip_profile_setting_value"])."\"/>\n";
 							}
 						}
 						unset($sql, $parameters, $result_2, $row_2);
@@ -1286,6 +1273,51 @@ function force_close_port(string $port): void {
 			exec("gdb -p {$pid} -batch 'call close({$id})' -batch 'quit'");
 		}
 	}
+}
+
+/**
+ * Validates a caller ID number against a caller ID number format pattern.
+ *
+ * Format pattern characters:
+ * - N (or n)   : matches a digit 1-9
+ * - X (or x)   : matches a digit 0-9
+ * - 0-9        : literal digit that must match exactly
+ * - any other  : literal character that must match exactly (e.g. +, -, ., space)
+ *
+ * An empty format string is considered valid for any value.
+ *
+ * @param string $value  The caller ID number to validate.
+ * @param string $format The format pattern to validate against.
+ *
+ * @return bool True if the value matches the format pattern, false otherwise.
+ *
+ * @example
+ * caller_id_number_format_valid('5551234567', 'NNNNNNNNNN'); // true
+ * caller_id_number_format_valid('+15551234567', '+NXXXXXXXXX'); // true
+ * caller_id_number_format_valid('0123456789', 'NXXXXXXXXX'); // false (0 is not 1-9)
+ * caller_id_number_format_valid('5551234567', ''); // true (empty format is always valid)
+ */
+function caller_id_number_format_valid(string $value, string $format): bool {
+	if ($format === '') {
+		return true;
+	}
+	$format = strtoupper($format);
+	$regex = '^';
+	$format_len = strlen($format);
+	for ($i = 0; $i < $format_len; $i++) {
+		$char = $format[$i];
+		if ($char === 'N') {
+			$regex .= '[1-9]';
+		} elseif ($char === 'X') {
+			$regex .= '[0-9]';
+		} elseif (ctype_digit($char)) {
+			$regex .= $char;
+		} else {
+			$regex .= preg_quote($char, '/');
+		}
+	}
+	$regex .= '$';
+	return (bool)preg_match('/' . $regex . '/', $value);
 }
 
 ?>

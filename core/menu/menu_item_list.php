@@ -35,11 +35,11 @@
 	}
 
 //get the http post data
-	if (!empty($_POST['menu_items'])) {
-		$action = $_POST['action'];
-		$menu_uuid = $_POST['menu_uuid'];
+	if (!empty($_POST['menu_items']) && is_array($_POST['menu_items'])) {
+		$action = is_string($_POST['action'] ?? null) ? $_POST['action'] : '';
+		$menu_uuid = is_string($_POST['menu_uuid'] ?? null) ? $_POST['menu_uuid'] : '';
 		$menu_items = $_POST['menu_items'];
-		$group_uuid = $_POST['group_uuid'];
+		$group_uuid = is_string($_POST['group_uuid'] ?? null) ? $_POST['group_uuid'] : '';
 	}
 
 //process the http post data by action
@@ -58,13 +58,13 @@
 				}
 				break;
 			case 'group_items_add':
-				if (permission_exists('menu_item_edit')) {
+				if (permission_exists('menu_item_edit') && is_uuid($group_uuid)) {
 					$obj = new menu;
 					$obj->assign_items($menu_items, $menu_uuid, $group_uuid);
 				}
 				break;
 			case 'group_items_delete':
-				if (permission_exists('menu_item_delete')) {
+				if (permission_exists('menu_item_delete') && is_uuid($group_uuid)) {
 					$obj = new menu;
 					$obj->unassign_items($menu_items, $menu_uuid, $group_uuid);
 				}
@@ -76,8 +76,8 @@
 	}
 
 //get variables used to control the order
-	$order_by = $_GET["order_by"] ?? '';
-	$order = $_GET["order"] ?? '';
+	$order_by = is_string($_GET["order_by"] ?? null) ? $_GET["order_by"] : '';
+	$order = is_string($_GET["order"] ?? null) ? $_GET["order"] : '';
 
 //set from session variables
 	$list_row_edit_button = $settings->get('theme', 'list_row_edit_button', false);
@@ -96,7 +96,7 @@
 		$sql = "select * from v_menu_items ";
 		$sql .= "where menu_uuid = :menu_uuid ";
 		$sql .= "and menu_item_parent_uuid = :menu_item_parent_uuid ";
-		$sql .= "order by menu_item_title, menu_item_order asc ";
+		$sql .= "order by menu_item_order, menu_item_title asc";
 		$parameters['menu_uuid'] = $menu_uuid;
 		$parameters['menu_item_parent_uuid'] = $menu_item_uuid;
 		$result2 = $database->select($sql, $parameters, 'all');
@@ -111,7 +111,8 @@
 				$menu_item_parent_uuid = $row2['menu_item_parent_uuid'];
 				$menu_item_order = $row2['menu_item_order'];
 				$menu_item_title = $row2['menu_item_title'];
-				$menu_item_link = $row2['menu_item_link'];
+				//ignore script based link schemes when displaying the link
+				$menu_item_link = preg_match('#^(javascript|vbscript|data|file):#i', (string) $row2['menu_item_link']) ? '' : $row2['menu_item_link'];
 				$menu_item_icon = $row2['menu_item_icon'];
 				$menu_item_icon_color = $row2['menu_item_icon_color'];
 
@@ -136,7 +137,7 @@
 				$group_list = '';
 				if (!empty($sub_result) && sizeof($sub_result) != 0) {
 					foreach ($sub_result as $sub_row) {
-						$group_array[] = $sub_row["group_name"].((!empty($sub_row['group_domain_uuid'])) ? "@".$_SESSION['domains'][$sub_row['group_domain_uuid']]['domain_name'] : null);
+						$group_array[] = escape($sub_row["group_name"]).((!empty($sub_row['group_domain_uuid'])) ? "@" . escape($_SESSION['domains'][$sub_row['group_domain_uuid']]['domain_name']) : null);
 					}
 					$group_list = !empty($group_array) ? implode(', ', $group_array) : '';
 				}
@@ -145,27 +146,30 @@
 				//display the main body of the list
 				switch ($menu_item_category) {
 					case "internal":
-						$menu_item_link = "<a href='".PROJECT_PATH.$menu_item_link."'>$menu_item_link</a>";
+						$menu_item_link = "<a href='".escape(PROJECT_PATH.$menu_item_link)."'>".escape($menu_item_link)."</a>";
 						break;
 					case "external":
 						if (substr($menu_item_link,0,1) == "/") {
 							$menu_item_link = PROJECT_PATH.$menu_item_link;
 						}
-						$menu_item_link = "<a href='".$menu_item_link."' target='_blank'>".$menu_item_link."</a>";
+						$menu_item_link = "<a href='".escape($menu_item_link)."' target='_blank'>".escape($menu_item_link)."</a>";
 						break;
 					case "email":
-						$menu_item_link = "<a href='mailto:".$menu_item_link."'>".$menu_item_link."</a>";
+						$menu_item_link = "<a href='mailto:".escape($menu_item_link)."'>".escape($menu_item_link)."</a>";
+						break;
+					default:
+						$menu_item_link = escape($menu_item_link);
 						break;
 				}
 
 				//format icon
-				$menu_item_icon = !empty($menu_item_icon) ? "<i class='".$menu_item_icon."' style='margin-left: 7px; margin-top: 2px; ".(!empty($menu_item_icon_color) ? "color: ".$menu_item_icon_color.";" : "opacity: 0.4;")."'></i>" : null;
+				$menu_item_icon = !empty($menu_item_icon) ? "<i class='".escape($menu_item_icon)."' style='margin-left: 7px; margin-top: 2px; ".(!empty($menu_item_icon_color) ? "color: ".escape($menu_item_icon_color).";" : "opacity: 0.4;")."'></i>" : null;
 
 				//display the content of the list
 				if (permission_exists('menu_item_edit')) {
 					$list_row_url = 'menu_item_edit.php?id='.urlencode($menu_uuid)."&menu_item_uuid=".urlencode($menu_item_uuid)."&menu_item_parent_uuid=".urlencode($row2['menu_item_parent_uuid']);
 				}
-				echo "<tr class='list-row' href='".$list_row_url."'>\n";
+				echo "<tr class='list-row draggable' href='".$list_row_url."' data-child-uuid='".escape($menu_item_uuid)."'>\n";
 				if (permission_exists('menu_item_edit') || permission_exists('menu_item_delete')) {
 					echo "	<td class='checkbox'>\n";
 					echo "		<input type='checkbox' name='menu_items[$x][checked]' id='checkbox_".$x."' value='true' onclick=\"checkbox_on_change(this); if (!this.checked) { document.getElementById('checkbox_all').checked = false; }\">\n";
@@ -182,7 +186,7 @@
 				echo "</td>\n";
 				echo "<td class='no-wrap overflow no-link hide-sm-dn'>".$menu_item_link."&nbsp;</td>\n";
 				echo "<td class='no-wrap overflow hide-xs'>".$group_list."&nbsp;</td>";
-				echo "<td class='center'>".$menu_item_category."&nbsp;</td>";
+				echo "<td class='center'>".escape($menu_item_category)."&nbsp;</td>";
 				//if (permission_exists('menu_item_edit')) {
 				//	echo "	<td class='no-link center'>\n";
 				//	echo button::create(['type'=>'submit','class'=>'link','label'=>$text['label-'.($menu_item_protected == 'true' ? 'true' : 'false')],'title'=>$text['button-toggle'],'onclick'=>"list_self_check('checkbox_".$x."'); list_action_set('toggle'); list_form_submit('form_list')"]);
@@ -193,6 +197,11 @@
 				//}
 				//echo "	</td>\n";
 				echo "<td class='center no-wrap'>&nbsp;</td>";
+				if (is_uuid($menu_item_uuid)) {
+					echo "	<td class='vtable' style='text-align: center;'>\n";
+					echo "		<span class='drag_handle' style='color: #00000055; cursor: grab;'><i class='fa-solid fa-grip-lines' style='width: 15px;'></i></span>\n";
+					echo "	</td>\n";
+				}
 
 				//echo "<td align='center'>";
 				//if (permission_exists('menu_edit')) {
@@ -240,7 +249,9 @@
 
 	//get the group list
 	$sql = "select group_uuid, group_name from v_groups ";
-	$groups = $database->select($sql, null, 'all');
+	$sql .= "where (domain_uuid is null or domain_uuid = :domain_uuid) ";
+	$parameters['domain_uuid'] = $_SESSION['domain_uuid'];
+	$groups = $database->select($sql, $parameters, 'all');
 	unset($sql, $parameters);
 
 //create token
@@ -259,7 +270,7 @@
 	echo "		<option value=''>Select Group</option>\n";
 	if (!empty($groups)) {
 		foreach ($groups as $row) {
-			echo "	<option value='".urlencode($row["group_uuid"])."'>".escape($row['group_name'])." ".escape($row['group_description'])."</option>\n";
+			echo "	<option value='".urlencode($row["group_uuid"])."'>".escape($row['group_name'])."</option>\n";
 		}
 	}
 	echo "	</select>\n";
@@ -311,6 +322,7 @@
 	if (permission_exists('menu_item_edit') && $list_row_edit_button) {
 		echo "	<td class='action-button'>&nbsp;</td>\n";
 	}
+	echo "	<td class='no-wrap'>&nbsp;</td>\n";
 	echo "</tr>\n";
 
 	if (!empty($result) && @sizeof($result) != 0) {
@@ -320,7 +332,8 @@
 				$menu_item_uuid = $row['menu_item_uuid'];
 				$menu_item_category = $row['menu_item_category'];
 				$menu_item_title = $row['menu_item_title'];
-				$menu_item_link = $row['menu_item_link'];
+				//ignore script based link schemes when displaying the link
+				$menu_item_link = preg_match('#^(javascript|vbscript|data|file):#i', (string) $row['menu_item_link']) ? '' : $row['menu_item_link'];
 				$menu_item_icon = $row['menu_item_icon'];
 				$menu_item_icon_color = $row['menu_item_icon_color'];
 				//$menu_item_protected = $row['menu_item_protected'];
@@ -345,7 +358,7 @@
 
 				if (!empty($sub_result) && sizeof($sub_result) != 0) {
 					foreach ($sub_result as $sub_row) {
-						$group_list[] = $sub_row["group_name"].((!empty($sub_row['group_domain_uuid'])) ? "@".$_SESSION['domains'][$sub_row['group_domain_uuid']]['domain_name'] : null);
+						$group_list[] = escape($sub_row["group_name"]).((!empty($sub_row['group_domain_uuid'])) ? "@" . escape($_SESSION['domains'][$sub_row['group_domain_uuid']]['domain_name']) : null);
 					}
 					$group_list = implode(', ', $group_list);
 				}
@@ -354,27 +367,32 @@
 			//add the type link based on the type of the menu
 				switch ($menu_item_category) {
 					case "internal":
-						$menu_item_link = "<a href='".PROJECT_PATH.$menu_item_link."'>".$menu_item_link."</a>";
+						$menu_item_link = "<a href='".escape(PROJECT_PATH.$menu_item_link)."'>".escape($menu_item_link)."</a>";
 						break;
 					case "external":
 						if (substr($menu_item_link, 0,1) == "/") {
 							$menu_item_link = PROJECT_PATH.$menu_item_link;
 						}
-						$menu_item_link = "<a href='".$menu_item_link."' target='_blank'>".$menu_item_link."</a>";
+						$menu_item_link = "<a href='".escape($menu_item_link)."' target='_blank'>".escape($menu_item_link)."</a>";
 						break;
 					case "email":
-						$menu_item_link = "<a href='mailto:".$menu_item_link."'>".$menu_item_link."</a>";
+						$menu_item_link = "<a href='mailto:".escape($menu_item_link)."'>".escape($menu_item_link)."</a>";
+						break;
+					default:
+						$menu_item_link = escape($menu_item_link);
 						break;
 				}
 
 			//format icon
-				$menu_item_icon = !empty($menu_item_icon) ? "<i class='".$menu_item_icon."' style='margin-left: 7px; margin-top: 2px; ".(!empty($menu_item_icon_color) ? "color: ".$menu_item_icon_color.";" : "opacity: 0.4;")."'></i>" : null;
+				$menu_item_icon = !empty($menu_item_icon) ? "<i class='".escape($menu_item_icon)."' style='margin-left: 7px; margin-top: 2px; ".(!empty($menu_item_icon_color) ? "color: ".escape($menu_item_icon_color).";" : "opacity: 0.4;")."'></i>" : null;
 
 			//display the content of the list
 				if (permission_exists('menu_item_edit')) {
 					$list_row_url = 'menu_item_edit.php?id='.urlencode($menu_uuid)."&menu_item_uuid=".urlencode($menu_item_uuid)."&menu_uuid=".urlencode($menu_uuid);
 				}
-				echo "<tr class='list-row' href='".$list_row_url."'>\n";
+				echo "<tbody class='sortable_list'>\n";
+
+				echo "<tr class='list-row draggable' href='".$list_row_url."' data-parent-uuid='".escape($menu_item_uuid)."'>\n";
 				if (permission_exists('menu_item_edit') || permission_exists('menu_item_delete')) {
 					echo "<td class='checkbox'>\n";
 					echo "	<input type='checkbox' name='menu_items[$x][checked]' id='checkbox_".$x."' value='true' onclick=\"checkbox_on_change(this); if (!this.checked) { document.getElementById('checkbox_all').checked = false; }\">\n";
@@ -391,7 +409,7 @@
 				echo "</td>\n";
 				echo "<td class='no-wrap overflow no-link hide-sm-dn'>".$menu_item_link."&nbsp;</td>\n";
 				echo "<td class='no-wrap overflow hide-xs'>".($group_list ?? '')."&nbsp;</td>\n";
-				echo "<td class='center'>".$menu_item_category."&nbsp;</td>\n";
+				echo "<td class='center'>".escape($menu_item_category)."&nbsp;</td>\n";
 				//if (permission_exists('menu_item_edit')) {
 				//	echo "<td class='no-link center'>\n";
 				//	echo button::create(['type'=>'submit','class'=>'link','label'=>$text['label-'.($menu_item_protected == 'true' ? 'true' : 'false')],'title'=>$text['button-toggle'],'onclick'=>"list_self_check('checkbox_".$x."'); list_action_set('toggle'); list_form_submit('form_list')"]);
@@ -402,6 +420,11 @@
 				//}
 				//echo "</td>\n";
 				echo "<td class='center'>".$row['menu_item_order']."&nbsp;</td>\n";
+				if (is_uuid($menu_item_uuid)) {
+					echo "	<td class='vtable' style='text-align: center;'>\n";
+					echo "		<span class='drag_handle' style='color: #00000055; cursor: grab;'><i class='fa-solid fa-grip-lines' style='width: 15px;'></i></span>\n";
+					echo "	</td>\n";
+				}
 
 				//echo "<td align='center' nowrap>";
 				//if (permission_exists('menu_edit')) {
@@ -434,6 +457,7 @@
 				if (is_uuid($menu_item_uuid)) {
 					build_db_child_menu_list($database, $menu_item_level, $menu_item_uuid);
 				}
+				echo "</tbody>\n";
 
 		}
 		unset($result);
@@ -443,6 +467,68 @@
 	echo "</table>\n";
 	echo "</div>\n";
 	echo "<br><br>";
+
+	//include sortablejs
+	echo "<script src='/resources/sortablejs/sortable.min.js'></script>";
+
+	//menu item drag and drop
+	?>
+	<style>
+
+	.selected td:has(.drag_handle) {
+		background-color: #00000015;
+	}
+
+	</style>
+	<script>
+
+	const sortable_lists = document.querySelectorAll('.sortable_list');
+
+	sortable_lists.forEach(function(list) {
+		Sortable.create(list, {
+			group: 'shared',
+			animation: 150,
+			draggable: '.draggable',
+			handle: '.drag_handle',
+			onSort: update_menu_item_order,
+			multiDrag: true,
+			selectedClass: 'selected',
+		});
+	});
+
+	function update_menu_item_order() {
+		const menu_item_list = [];
+		let parent_order = 5;
+		let uuid = '';
+
+		sortable_lists.forEach(function(list) {
+			let menu_items = list.querySelectorAll('.draggable');
+			let order = 1;
+
+			//add the menu items to the list
+			menu_items.forEach(function(menu_item) {
+				let parent_uuid = menu_item.getAttribute('data-parent-uuid') || '';
+				let child_uuid = menu_item.getAttribute('data-child-uuid') || '';
+
+				if (parent_uuid) {
+					uuid = parent_uuid;
+					menu_item_list.push(`${uuid}||${parent_order}`);
+					parent_order += 5;
+					order = 1;
+				}
+				else {
+					menu_item_list.push(`${child_uuid}|${uuid}|${order}`);
+					order += 1;
+				}
+			});
+
+		});
+
+		document.getElementById('menu_item_order').value = menu_item_list;
+	}
+
+	</script>
+	<?php
 
 	echo "<input type='hidden' name='".$token['name']."' value='".$token['hash']."'>\n";
 	echo "</form>\n";

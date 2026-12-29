@@ -24,13 +24,20 @@
 	Mark J Crane <markjcrane@fusionpbx.com>
 */
 
-// Include file
-	require dirname(__DIR__, 2) . "/resources/require.php";
-
 // If the config file doesn't exist and the config.php does exist use it to write a new config file
-	if (isset($config_exists) && !$config_exists && file_exists("/etc/fusionpbx/config.php")) {
+	$config_path = '';
+	if (stristr(PHP_OS, 'BSD')) {
+		$config_path = '/usr/local/etc/fusionpbx';
+	}
+	elseif (stristr(PHP_OS, 'Linux')) {
+		$config_path = '/etc/fusionpbx';
+	}
+	elseif (strtoupper(substr(PHP_OS, 0, 3)) === 'WIN') {
+		$config_path = getenv('SystemDrive') . DIRECTORY_SEPARATOR . 'ProgramData' . DIRECTORY_SEPARATOR . 'fusionpbx';
+	}
+	if (file_exists($config_path . DIRECTORY_SEPARATOR . 'config.php') && !file_exists($config_path . DIRECTORY_SEPARATOR . 'config.conf')) {
 		// Include the config.php
-		include("/etc/fusionpbx/config.php");
+		include $config_path . DIRECTORY_SEPARATOR . 'config.php';
 
 		// Set the default config file location
 		if (stristr(PHP_OS, 'BSD')) {
@@ -143,11 +150,20 @@
 		$conf .= "error.reporting = 'E_ALL ^ E_NOTICE ^ E_WARNING'\n";
 
 		// Write the config file
+		if (!file_exists($config_file)) { @touch($config_file); }
+		@chmod($config_file, 0640);
 		$file_handle = fopen($config_file,"w");
-		if (!$file_handle){ return; }
+		if (!$file_handle){ echo "Failed to write the config file\n"; exit; }
 		fwrite($file_handle, $conf);
 		fclose($file_handle);
+
+		//restrict the config file permissions (contains database credentials)
+		@chmod($config_file, 0640);
+		echo "Created " . rtrim($config_file, '/\\') . " from " . rtrim($config_path, '/\\') . DIRECTORY_SEPARATOR . "config.php\n";
 	}
+
+// Include file
+	require dirname(__DIR__, 2) . "/resources/require.php";
 
 // Check the permission
 	if (defined('STDIN')) {
@@ -156,6 +172,11 @@
 	else {
 		require_once "resources/check_auth.php";
 		if (!(permission_exists('upgrade_schema') || permission_exists('upgrade_source'))) {
+			echo "access denied";
+			exit;
+		}
+		// Reject requests initiated from another site, this page updates the database and defaults
+		if (!token::same_origin()) {
 			echo "access denied";
 			exit;
 		}
@@ -255,7 +276,7 @@
 				$nginx_config = file_get_contents($nginx_path);
 
 				// Define the location block to add if it doesn't exist
-				$websocket_settings =  "        #redirect websockets to port 8081\n";
+				$websocket_settings = "        #redirect websockets to port 8081\n";
 				$websocket_settings .= "                location /websockets/ {\n";
 				$websocket_settings .= "                proxy_pass http://127.0.0.1:8081;\n";
 				$websocket_settings .= "                proxy_http_version 1.1;\n";
@@ -588,6 +609,11 @@
  */
 function update_php_fpm(settings $settings) {
 
+	// Only run this from the command line
+	if (!is_cli()) {
+		return;
+	}
+
 	// Update the php-fpm.service file
 	if (PHP_OS === 'Linux') {
 		// Get the PHP version
@@ -598,9 +624,14 @@ function update_php_fpm(settings $settings) {
 
 		// Check if the service file exists
 		if (!file_exists($service_file)) {
-			if (is_cli()) {
-				echo "The service file does not exist\n";
+			// Fallback in case the CLI PHP version differs from the installed PHP-FPM version
+			$fpm_service_files = glob("/usr/lib/systemd/system/php*-fpm.service");
+			if (!empty($fpm_service_files)) {
+				$service_file = $fpm_service_files[0];
 			}
+		}
+		if (!file_exists($service_file)) {
+			echo "The service file does not exist\n";
 			return;
 		}
 
@@ -628,6 +659,7 @@ function update_php_fpm(settings $settings) {
 		$read_write_paths[] = '/var/lib/freeswitch';
 		$read_write_paths[] = $settings->get('cache', 'location', '/var/cache/fusionpbx');
 		$read_write_paths[] = '/usr/share/fusionpbx';
+		$read_write_paths[] = '/etc/fusionpbx'; // the install wizard writes config.conf here (password recovery)
 
 		// Build the line to add to the service file
 		$line_to_insert = "ReadWritePaths=";
@@ -643,7 +675,7 @@ function update_php_fpm(settings $settings) {
 		// Check if "ReadWritePaths" exists in the file contents
 		$read_write_exists = strpos($file_contents, 'ReadWritePaths') !== false;
 
-		// ReadWritePaths make sure all paths are included in the file if any are missing, then replace the line with the new one
+		// ReadWritePaths make sure all paths are included in the file if any are missing, then replace the line with the new one 
 		if ($read_write_exists && $file_writable) {
 			// Use preg_replace to find the line starting with ReadWritePaths and replace the entire line
 			$new_contents = preg_replace('/^ReadWritePaths.*$/m', trim($line_to_insert), $file_contents);
@@ -660,6 +692,8 @@ function update_php_fpm(settings $settings) {
 			$insert_index = -1;
 			for ($i = 0; $i < count($lines); $i++) {
 				if (trim($lines[$i]) === '[Install]') {
+					// Default to the [Install] line in case no empty line is found before it
+					$insert_index = $i;
 					// Find empty line before [Install]
 					for ($j = $i - 1; $j >= 0; $j--) {
 						if (trim($lines[$j]) === '') {
@@ -672,18 +706,27 @@ function update_php_fpm(settings $settings) {
 			}
 
 			// Add the new ReadWritePaths into the $new_contents string
-			array_splice($lines, $insert_index, 0, trim($line_to_insert));
+			if ($insert_index >= 0) {
+				array_splice($lines, $insert_index, 0, trim($line_to_insert));
+			}
+			else {
+				// No [Install] section found, add the line at the end of the file
+				$lines[] = trim($line_to_insert);
+			}
 			$new_contents = implode("\n", $lines) . "\n";
 		}
 
 		// Update the service file, daemon-reload, and restart service
 		if (!empty($new_contents)) {
+			// Get the service name from the service file
+			$service_name = preg_replace('/\.service$/', '', basename($service_file));
+
 			// Write the changes to the service file
 			file_put_contents($service_file, $new_contents);
 
 			// Prepared systemd to use the update
 			system('systemctl daemon-reload');
-			system('systemctl restart ' . escapeshellarg('php' . $php_version . '-fpm'));
+			system('systemctl restart ' . escapeshellarg($service_name));
 		}
 
 	}
@@ -734,6 +777,9 @@ function update_file_permissions($text, settings $settings) {
 			$directories[] = $log_directory . '/xml_cdr';
 		}
 
+		// The web server user is www-data on Linux but www on BSD systems
+		$web_user = stristr(PHP_OS, 'BSD') ? 'www' : 'www-data';
+
 		// Run chown command for each directory
 		foreach ($directories as $dir) {
 			// Skip empty directories
@@ -744,8 +790,14 @@ function update_file_permissions($text, settings $settings) {
 				continue;
 			}
 
+			// Determine the owner
+			$owner = ($dir == $project_root) ? 'root' : $web_user;
+
 			// Update the file ownership to use the web server user
-			exec("chown -R www-data:www-data " . escapeshellarg($dir));
+			exec("chown -R $owner:$owner " . escapeshellarg($dir), $chown_output, $chown_return);
+			if ($chown_return !== 0) {
+				echo "WARNING: failed to change ownership of $dir (chown exit code $chown_return)\n";
+			}
 		}
 	} else {
 		echo ($text['label-not_running_as_root'] ?? "Not root user - operation skipped")."\n";
@@ -823,8 +875,8 @@ function stop_services($text, settings $settings) {
 	}
 
 	// Get the list of services
-	$core_files = glob(dirname(__DIR__, 4) . "/core/*/resources/service/".$search_file_name.".service");
-	$app_files = glob(dirname(__DIR__, 4) . "/app/*/resources/service/".$search_file_name.".service");
+	$core_files = glob(dirname(__DIR__, 2) . "/core/*/resources/service/".$search_file_name.".service");
+	$app_files = glob(dirname(__DIR__, 2) . "/app/*/resources/service/".$search_file_name.".service");
 	$service_files = array_merge($core_files, $app_files);
 
 	// Stop each of the services

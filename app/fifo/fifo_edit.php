@@ -18,7 +18,7 @@
 
 	The Initial Developer of the Original Code is
 	Mark J Crane <markjcrane@fusionpbx.com>
-	Portions created by the Initial Developer are Copyright (C) 2024-2025
+	Portions created by the Initial Developer are Copyright (C) 2024-2026
 	the Initial Developer. All Rights Reserved.
 */
 
@@ -54,6 +54,32 @@
 	$button_icon_save = $settings->get('theme', 'button_icon_save', '');
 	$input_toggle_style = $settings->get('theme', 'input_toggle_style', 'switch round');
 
+// Set variables from http GET parameters
+	$page = is_numeric($_GET['page'] ?? '') ? $_GET['page'] : 0;
+	$order_by = preg_replace('#[^a-zA-Z0-9_\-]#', '', is_string($_GET['order_by'] ?? null) ? $_GET['order_by'] : '');
+	$order = ($_GET['order'] ?? '') === 'desc' ? 'desc' : 'asc';
+	$search = is_string($_GET['search'] ?? null) ? $_GET['search'] : '';
+	$show = $_GET['show'] ?? '';
+
+// Build the query string
+	$param = [];
+	if (!empty($page)) {
+		$param['page'] = $page;
+	}
+	if (!empty($_GET['order_by'])) {
+		$param['order_by'] = $order_by;
+	}
+	if (!empty($_GET['order'])) {
+		$param['order'] = $order;
+	}
+	if (!empty($search)) {
+		$param['search'] = $search;
+	}
+	if (!empty($show) && $show == 'all' && permission_exists('fifo_all')) {
+		$param['show'] = $show;
+	}
+	$query_string = http_build_query($param);
+
 //action add or update
 	if (!empty($_REQUEST["id"]) && is_uuid($_REQUEST["id"])) {
 		$action = "update";
@@ -62,6 +88,42 @@
 	}
 	else {
 		$action = "add";
+	}
+
+//verify the fifo belongs to the current domain unless allowed to access all domains
+	if (!permission_exists('fifo_all')) {
+		$checked_uuids = [];
+		if (is_uuid($_REQUEST["id"] ?? '')) {
+			$checked_uuids[] = $_REQUEST["id"];
+		}
+		if (is_uuid($_POST["fifo_uuid"] ?? '')) {
+			$checked_uuids[] = $_POST["fifo_uuid"];
+		}
+		foreach ($checked_uuids as $checked_uuid) {
+			$sql = "select domain_uuid from v_fifo ";
+			$sql .= "where fifo_uuid = :fifo_uuid ";
+			$parameters['fifo_uuid'] = $checked_uuid;
+			$row = $database->select($sql, $parameters, 'row');
+			if (!empty($row) && !empty($row['domain_uuid']) && $row['domain_uuid'] != $_SESSION['domain_uuid']) {
+				echo "access denied";
+				exit;
+			}
+			unset($sql, $parameters, $row);
+		}
+		unset($checked_uuids);
+
+		//verify the posted dialplan uuid does not belong to another domain, it is used to update the dialplan
+		if (is_uuid($_POST["dialplan_uuid"] ?? '')) {
+			$sql = "select domain_uuid from v_dialplans ";
+			$sql .= "where dialplan_uuid = :dialplan_uuid ";
+			$parameters['dialplan_uuid'] = $_POST["dialplan_uuid"];
+			$row = $database->select($sql, $parameters, 'row');
+			if (!empty($row) && !empty($row['domain_uuid']) && $row['domain_uuid'] != $_SESSION['domain_uuid']) {
+				echo "access denied";
+				exit;
+			}
+			unset($sql, $parameters, $row);
+		}
 	}
 
 //get http post variables and set them to php variables
@@ -90,7 +152,7 @@
 			$token = new token;
 			if (!$token->validate($_SERVER['PHP_SELF'])) {
 				message::add($text['message-invalid_token'],'negative');
-				header('Location: fifo.php');
+				header('Location: fifo.php'.($query_string ? '?'.$query_string : ''));
 				exit;
 			}
 
@@ -100,11 +162,28 @@
 				//prepare the array(s)
 				$x = 0;
 				if (is_array($_POST['fifo_members'])) {
+					//collect the checked member uuids
+					$member_uuids = [];
 					foreach ($_POST['fifo_members'] as $row) {
-						if (is_uuid($row['fifo_member_uuid']) && $row['checked'] == 'true') {
-							$array['fifo'][$x]['checked'] = $row['checked'];
-							$array['fifo'][$x]['fifo_members'][]['fifo_member_uuid'] = $row['fifo_member_uuid'];
-							$x++;
+						if (is_uuid($row['fifo_member_uuid'] ?? '') && ($row['checked'] ?? '') == 'true') {
+							$member_uuids[] = "'" . $row['fifo_member_uuid'] . "'";
+						}
+					}
+
+					//verify the members belong to a queue of the current domain, the uuids come from the post array
+					if (!empty($member_uuids) && is_array($member_uuids) && @sizeof($member_uuids) != 0) {
+						$sql = "select fifo_member_uuid from v_fifo_members ";
+						$sql .= "where fifo_member_uuid in (" . implode(', ', $member_uuids) . ") ";
+						$sql .= "and (domain_uuid = :domain_uuid or domain_uuid is null) ";
+						$parameters['domain_uuid'] = $_SESSION['domain_uuid'];
+						$rows = $database->select($sql, $parameters, 'all');
+						unset($sql, $parameters);
+						if (is_array($rows) && @sizeof($rows) != 0) {
+							foreach ($rows as $row) {
+								$array['fifo'][$x]['checked'] = 'true';
+								$array['fifo'][$x]['fifo_members'][]['fifo_member_uuid'] = $row['fifo_member_uuid'];
+								$x++;
+							}
 						}
 					}
 				}
@@ -118,6 +197,36 @@
 						break;
 					case 'delete':
 						if (permission_exists('fifo_delete')) {
+							//remove the checked members from mod_fifo
+							if ($event_socket->is_connected() && !empty($array['fifo'])) {
+								$uuids = [];
+								foreach ($array['fifo'] as $fifo) {
+									foreach ($fifo['fifo_members'] as $member) {
+										if (is_uuid($member['fifo_member_uuid'])) {
+											$uuids[] = "'".$member['fifo_member_uuid']."'";
+										}
+									}
+								}
+								if (!empty($uuids)) {
+									$sql = "select f.fifo_extension, m.member_contact ";
+									$sql .= "from v_fifo_members as m ";
+									$sql .= "inner join v_fifo as f on f.fifo_uuid = m.fifo_uuid ";
+									$sql .= "where f.domain_uuid = :domain_uuid ";
+									$sql .= "and m.fifo_member_uuid in (".implode(', ', $uuids).") ";
+									$parameters['domain_uuid'] = $_SESSION['domain_uuid'];
+									$rows = $database->select($sql, $parameters, 'all');
+									if (is_array($rows)) {
+										foreach ($rows as $row) {
+											$fifo_extension_row = preg_replace('#[^a-zA-Z0-9.\-\*]#', '', $row['fifo_extension'] ?? '');
+											$member_contact_row = preg_replace('#[^a-zA-Z0-9.\-\*]#', '', $row['member_contact'] ?? '');
+											$event_socket->command('api fifo_member del '.$fifo_extension_row.'@'.$_SESSION['domain_name'].' {fifo_member_wait=nowait}'.$member_contact_row);
+										}
+									}
+									unset($sql, $parameters, $rows, $row);
+								}
+								unset($uuids);
+							}
+
 							$database->delete($array);
 						}
 						break;
@@ -130,7 +239,7 @@
 
 				//redirect the user
 				if (in_array($_POST['action'], array('copy', 'delete', 'toggle'))) {
-					header('Location: fifo_edit.php?id='.$id);
+					header('Location: fifo_edit.php?id='.$id.($query_string ? '&'.$query_string : ''));
 					exit;
 				}
 			}
@@ -146,13 +255,14 @@
 			if (!empty($dialplan_uuid) && !is_uuid($dialplan_uuid)) { throw new Exception("invalid uuid"); }
 
 			if (is_array($fifo_members)) {
-				$i = 0;
-				foreach ($fifo_members as $row) {
+				//sanitize each row in place using its own key, the keys come from the
+				//posted form and are not necessarily sequential, renumbering them here
+				//would leave the original unsanitized rows in the array
+				foreach ($fifo_members as $i => $row) {
 					$fifo_members[$i]['member_contact'] = preg_replace('#[^a-zA-Z0-9/@.\-\*]#', '', $row["member_contact"] ?? '');
 					$fifo_members[$i]['member_call_timeout'] = preg_replace('#[^0-9]#', '', $row["member_call_timeout"] ?? '20');
 					$fifo_members[$i]['member_wrap_up_time'] = preg_replace('#[^0-9]#', '', $row["member_wrap_up_time"] ?? '10');
 					$fifo_members[$i]['member_enabled'] = $row["member_enabled"];
-					$i++;
 				}
 			}
 
@@ -230,6 +340,38 @@
 						$y++;
 					}
 				}
+			}
+
+		//remove the stale members from mod_fifo when the members or the queue extension changed
+			if ($event_socket->is_connected() && is_array($fifo_members)) {
+				//get the saved queue extension and member contacts
+				$sql = "select f.fifo_extension, m.member_contact ";
+				$sql .= "from v_fifo_members as m ";
+				$sql .= "inner join v_fifo as f on f.fifo_uuid = m.fifo_uuid ";
+				$sql .= "where m.fifo_uuid = :fifo_uuid ";
+				$sql .= "and f.domain_uuid = :domain_uuid ";
+				$parameters['fifo_uuid'] = $fifo_uuid;
+				$parameters['domain_uuid'] = $_SESSION['domain_uuid'];
+				$old_members = $database->select($sql, $parameters, 'all');
+				unset($sql, $parameters);
+
+				//get the submitted member contacts
+				$new_contacts = [];
+				foreach ($fifo_members as $row) {
+					$new_contacts[] = $row['member_contact'];
+				}
+
+				//remove the members that were removed or belong to the old extension
+				if (is_array($old_members)) {
+					foreach ($old_members as $row) {
+						if ($row['fifo_extension'] !== $fifo_extension || !in_array($row['member_contact'], $new_contacts, true)) {
+							$fifo_extension_row = preg_replace('#[^a-zA-Z0-9.\-\*]#', '', $row['fifo_extension'] ?? '');
+							$member_contact_row = preg_replace('#[^a-zA-Z0-9.\-\*]#', '', $row['member_contact'] ?? '');
+							$event_socket->command('api fifo_member del '.$fifo_extension_row.'@'.$_SESSION['domain_name'].' {fifo_member_wait=nowait}'.$member_contact_row);
+						}
+					}
+				}
+				unset($old_members, $new_contacts);
 			}
 
 		//send commands for agent login or agent logout
@@ -376,7 +518,7 @@
 				}
 
 				//header('Location: fifo.php');
-				header('Location: fifo_edit.php?id='.urlencode($fifo_uuid));
+				header('Location: fifo_edit.php?id='.urlencode($fifo_uuid).($query_string ? '&'.$query_string : ''));
 				return;
 			}
 	}
@@ -510,7 +652,7 @@
 	echo "<div class='action_bar' id='action_bar'>\n";
 	echo "	<div class='heading'><b>".$text['title-fifo']."</b></div>\n";
 	echo "	<div class='actions'>\n";
-	echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$button_icon_back,'id'=>'btn_back','collapse'=>'hide-xs','style'=>'margin-right: 15px;','link'=>'fifo.php']);
+	echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$button_icon_back,'id'=>'btn_back','collapse'=>'hide-xs','style'=>'margin-right: 15px;','link'=>'fifo.php'.($query_string ? '?'.$query_string : '')]);
  	if ($action == 'update') {
  		if (permission_exists('fifo_member_delete')) {
  			echo button::create(['type'=>'submit','label'=>$text['button-delete'],'icon'=>$button_icon_delete,'id'=>'btn_delete','name'=>'action','value'=>'delete','style'=>'display: none; margin-right: 15px;']);
@@ -734,7 +876,7 @@
 			echo "		<option value='".$row['domain_uuid']."' selected='selected'>".escape($row['domain_name'])."</option>\n";
 		}
 		else {
-			echo "		<option value='".$row['domain_uuid']."'>".$row['domain_name']."</option>\n";
+			echo "		<option value='".$row['domain_uuid']."'>".escape($row['domain_name'])."</option>\n";
 		}
 	}
 	echo "	</select>\n";
@@ -795,7 +937,7 @@
 	echo "	".$text['label-fifo_description']."\n";
 	echo "</td>\n";
 	echo "<td class='vtable' style='position: relative;' align='left'>\n";
-	echo "	<textarea class='formfld' name='fifo_description' style='width: 185px; height: 80px;'>".($fifo_description ?? '')."</textarea>\n";
+	echo "	<textarea class='formfld' name='fifo_description' style='width: 185px; height: 80px;'>".escape($fifo_description ?? '')."</textarea>\n";
 	echo "<br />\n";
 	echo $text['description-fifo_description']."\n";
 	echo "</td>\n";

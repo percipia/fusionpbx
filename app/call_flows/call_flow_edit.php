@@ -17,7 +17,7 @@
 
 	The Initial Developer of the Original Code is
 	Mark J Crane <markjcrane@fusionpbx.com>
-	Portions created by the Initial Developer are Copyright (C) 2008-2025
+	Portions created by the Initial Developer are Copyright (C) 2008-2026
 	the Initial Developer. All Rights Reserved.
 
 	Contributor(s):
@@ -51,6 +51,32 @@
 	$call_flow_description = '';
 	$call_flow_status = '';
 
+// Set variables from GET parameters
+	$page = is_numeric($_GET['page'] ?? '') ? $_GET['page'] : 0;
+	$order_by = preg_replace('#[^a-zA-Z0-9_\-]#', '', is_string($_GET['order_by'] ?? null) ? $_GET['order_by'] : '');
+	$order = ($_GET['order'] ?? '') === 'desc' ? 'desc' : 'asc';
+	$search = is_string($_GET['search'] ?? null) ? $_GET['search'] : '';
+	$show = is_string($_GET['show'] ?? null) ? $_GET['show'] : '';
+
+// Build the query string
+	$param = [];
+	if (!empty($page)) {
+		$param['page'] = $page;
+	}
+	if (!empty($_GET['order_by'])) {
+		$param['order_by'] = $order_by;
+	}
+	if (!empty($_GET['order'])) {
+		$param['order'] = $order;
+	}
+	if (!empty($search)) {
+		$param['search'] = $search;
+	}
+	if (!empty($show) && $show == 'all' && permission_exists('call_flow_all')) {
+		$param['show'] = $show;
+	}
+	$query_string = http_build_query($param);
+
 //action add or update
 	if (!empty($_REQUEST["id"]) && is_uuid($_REQUEST["id"])) {
 		$action = "update";
@@ -60,6 +86,44 @@
 		$action = "add";
 	}
 
+//verify the call flow belongs to the current domain unless allowed to access all domains
+	if (!permission_exists('call_flow_all')) {
+		$checked_uuids = [];
+		if (is_uuid($_REQUEST["id"] ?? '')) {
+			$checked_uuids[] = $_REQUEST["id"];
+		}
+		if (is_uuid($_POST["call_flow_uuid"] ?? '')) {
+			$checked_uuids[] = $_POST["call_flow_uuid"];
+		}
+		foreach ($checked_uuids as $checked_uuid) {
+			$sql = "select call_flow_uuid from v_call_flows ";
+			$sql .= "where domain_uuid = :domain_uuid ";
+			$sql .= "and call_flow_uuid = :call_flow_uuid ";
+			$parameters['domain_uuid'] = $_SESSION['domain_uuid'];
+			$parameters['call_flow_uuid'] = $checked_uuid;
+			$row = $database->select($sql, $parameters, 'row');
+			if (empty($row)) {
+				echo "access denied";
+				exit;
+			}
+			unset($sql, $parameters, $row);
+		}
+		unset($checked_uuids);
+
+		//verify the posted dialplan uuid does not belong to another domain, it is used to update the dialplan
+		if (is_uuid($_POST["dialplan_uuid"] ?? '')) {
+			$sql = "select domain_uuid from v_dialplans ";
+			$sql .= "where dialplan_uuid = :dialplan_uuid ";
+			$parameters['dialplan_uuid'] = $_POST["dialplan_uuid"];
+			$row = $database->select($sql, $parameters, 'row');
+			if (!empty($row) && !empty($row['domain_uuid']) && $row['domain_uuid'] != $_SESSION['domain_uuid']) {
+				echo "access denied";
+				exit;
+			}
+			unset($sql, $parameters, $row);
+		}
+	}
+
 //initialize the destinations object
 	$destination = new destinations;
 
@@ -67,22 +131,24 @@
 	if (!empty($_POST)) {
 
 		//set the variables from the http values
-			$call_flow_uuid = $_POST["call_flow_uuid"] ?? null;
-			$dialplan_uuid = $_POST["dialplan_uuid"] ?? null;
-			$call_flow_name = $_POST["call_flow_name"];
-			$call_flow_extension = $_POST["call_flow_extension"];
-			$call_flow_feature_code = $_POST["call_flow_feature_code"];
-			$call_flow_status = $_POST["call_flow_status"];
-			$call_flow_pin_number = $_POST["call_flow_pin_number"];
-			$call_flow_label = $_POST["call_flow_label"];
-			$call_flow_sound = $_POST["call_flow_sound"];
-			$call_flow_destination = $_POST["call_flow_destination"];
-			$call_flow_alternate_label = $_POST["call_flow_alternate_label"];
-			$call_flow_alternate_sound = $_POST["call_flow_alternate_sound"];
-			$call_flow_alternate_destination = $_POST["call_flow_alternate_destination"];
-			$call_flow_context = $_POST["call_flow_context"];
-			$call_flow_enabled = $_POST["call_flow_enabled"];
-			$call_flow_description = $_POST["call_flow_description"];
+			$call_flow_uuid = is_string($_POST["call_flow_uuid"] ?? null) ? $_POST["call_flow_uuid"] : null;
+			$dialplan_uuid = is_string($_POST["dialplan_uuid"] ?? null) ? $_POST["dialplan_uuid"] : null;
+			$call_flow_name = is_string($_POST["call_flow_name"] ?? null) ? $_POST["call_flow_name"] : '';
+			$call_flow_extension = is_string($_POST["call_flow_extension"] ?? null) ? $_POST["call_flow_extension"] : '';
+			$call_flow_feature_code = is_string($_POST["call_flow_feature_code"] ?? null) ? $_POST["call_flow_feature_code"] : '';
+			//the status field is a boolean, allow only the values offered by the form
+			$call_flow_status = in_array($_POST["call_flow_status"] ?? '', ['true', 'false'], true) ? $_POST["call_flow_status"] : '';
+			$call_flow_pin_number = is_string($_POST["call_flow_pin_number"] ?? null) ? $_POST["call_flow_pin_number"] : '';
+			$call_flow_label = is_string($_POST["call_flow_label"] ?? null) ? $_POST["call_flow_label"] : '';
+			$call_flow_sound = is_string($_POST["call_flow_sound"] ?? null) ? $_POST["call_flow_sound"] : '';
+			$call_flow_destination = is_string($_POST["call_flow_destination"] ?? null) ? $_POST["call_flow_destination"] : '';
+			$call_flow_alternate_label = is_string($_POST["call_flow_alternate_label"] ?? null) ? $_POST["call_flow_alternate_label"] : '';
+			$call_flow_alternate_sound = is_string($_POST["call_flow_alternate_sound"] ?? null) ? $_POST["call_flow_alternate_sound"] : '';
+			$call_flow_alternate_destination = is_string($_POST["call_flow_alternate_destination"] ?? null) ? $_POST["call_flow_alternate_destination"] : '';
+			$call_flow_context = is_string($_POST["call_flow_context"] ?? null) ? $_POST["call_flow_context"] : '';
+			//the enabled field is a boolean, allow only the values offered by the form
+			$call_flow_enabled = in_array($_POST["call_flow_enabled"] ?? '', ['true', 'false'], true) ? $_POST["call_flow_enabled"] : '';
+			$call_flow_description = is_string($_POST["call_flow_description"] ?? null) ? $_POST["call_flow_description"] : '';
 
 		//seperate the action and the param
 			$destination_array = explode(":", $call_flow_destination);
@@ -100,14 +166,14 @@
 
 		//get the uuid from the POST
 			if ($action == "update") {
-				$call_flow_uuid = $_POST["call_flow_uuid"];
+				$call_flow_uuid = is_string($_POST["call_flow_uuid"] ?? null) ? $_POST["call_flow_uuid"] : '';
 			}
 
 		//validate the token
 			$token = new token;
 			if (!$token->validate($_SERVER['PHP_SELF'])) {
 				message::add($text['message-invalid_token'],'negative');
-				header('Location: call_flows.php');
+				header('Location: call_flows.php'.($query_string ? '?'.$query_string : ''));
 				exit;
 			}
 
@@ -253,6 +319,9 @@
 		if (!empty($call_flow_feature_code)) {
 			$esl = event_socket::create();
 			if ($esl->is_connected()) {
+				//remove line breaks, they would break out of the event header
+				$call_flow_feature_code = preg_replace('#[\r\n]#', '', $call_flow_feature_code);
+
 				//send the event
 				$event = "sendevent PRESENCE_IN\n";
 				$event .= "proto: flow\n";
@@ -298,13 +367,13 @@
 				if ($action == "update") {
 					message::add($text['message-update']);
 				}
-				header("Location: call_flows.php");
+				header("Location: call_flows.php".($query_string ? '?'.$query_string : ''));
 				return;
 			}
 	} //(is_array($_POST) && empty($_POST["persistformvar"]))
 
 //pre-populate the form
-	if (!empty($_GET) && empty($_POST["persistformvar"])) {
+	if (!empty($_GET) && is_uuid($_GET["id"] ?? '') && empty($_POST["persistformvar"])) {
 		$call_flow_uuid = $_GET["id"];
 		$sql = "select * from v_call_flows ";
 		$sql .= "where domain_uuid = :domain_uuid ";
@@ -409,12 +478,19 @@
 		echo "		tb.name=obj.name;\n";
 		echo "		tb.className='formfld';\n";
 		echo "		tb.setAttribute('id', instance_id);\n";
-		echo "		tb.setAttribute('style', 'width: ' + obj.offsetWidth + 'px;');\n";
 		if (!empty($on_change)) {
 			echo "	tb.setAttribute('onchange', \"".$on_change."\");\n";
 			echo "	tb.setAttribute('onkeyup', \"".$on_change."\");\n";
 		}
-		echo "		tb.value=obj.options[obj.selectedIndex].value;\n";
+		echo "		const searchable_select = document.getElementById(instance_id + '_search');\n";
+		echo "		if (searchable_select) {\n";
+		echo "			tb.setAttribute('style', 'width: ' + searchable_select.offsetWidth + 'px;');\n";
+		echo "			searchable_select.style.display = 'none';\n";
+		echo "			tb.value=obj.value;\n";
+		echo "		} else {\n";
+		echo "			tb.setAttribute('style', 'width: ' + obj.offsetWidth + 'px;');\n";
+		echo "			tb.value=obj.options[obj.selectedIndex].value;\n";
+		echo "		}\n";
 		echo "		document.getElementById('btn_select_to_input_' + instance_id).style.display = 'none';\n";
 		echo "		tbb=document.createElement('INPUT');\n";
 		echo "		tbb.setAttribute('class', 'btn');\n";
@@ -433,6 +509,8 @@
 		echo "		obj[0].parentNode.removeChild(obj[1]);\n";
 		echo "		obj[0].parentNode.removeChild(obj[2]);\n";
 		echo "		document.getElementById('btn_select_to_input_' + instance_id).style.display = 'inline';\n";
+		echo "		const searchable_select = document.getElementById(instance_id + '_search');\n";
+		echo "		if (searchable_select) { searchable_select.style.display = 'inline-block'; }\n";
 		if (!empty($on_change)) {
 			echo "	".$on_change.";\n";
 		}
@@ -445,7 +523,7 @@
 	echo "<div class='action_bar' id='action_bar'>\n";
 	echo "	<div class='heading'><b>".$text['title-call_flow']."</b></div>\n";
 	echo "	<div class='actions'>\n";
-	echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$settings->get('theme', 'button_icon_back'),'id'=>'btn_back','link'=>'call_flows.php']);
+	echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$settings->get('theme', 'button_icon_back'),'id'=>'btn_back','link'=>'call_flows.php'.($query_string ? '?'.$query_string : '')]);
 	echo button::create(['type'=>'submit','label'=>$text['button-save'],'icon'=>$settings->get('theme', 'button_icon_save'),'id'=>'btn_save','style'=>'margin-left: 15px;']);
 	echo "	</div>\n";
 	echo "	<div style='clear: both;'></div>\n";
@@ -565,7 +643,7 @@
 	echo "</tr>\n";
 	echo "<tr>\n";
 	echo "<td class='vtable' align='left'>\n";
-	echo "<select name='".$instance_id."' id='".$instance_id."' class='formfld' ".(permission_exists('recording_play') || permission_exists('recording_download') ? "onchange=\"recording_reset('".$instance_id."'); set_playable('".$instance_id."', this.value, this.options[this.selectedIndex].parentNode.getAttribute('data-type'));\"" : null).">\n";
+	echo "<select name='".$instance_id."' id='".$instance_id."' class='formfld searchable_select' ".(permission_exists('recording_play') || permission_exists('recording_download') ? "onchange=\"recording_reset('".$instance_id."'); set_playable('".$instance_id."', this.value, this.options[this.selectedIndex].parentNode.getAttribute('data-type'));\"" : null).">\n";
 	echo "	<option value=''></option>\n";
 	$found = $playable = false;
 	if (!empty($audio_files) && is_array($audio_files) && @sizeof($audio_files) != 0) {
@@ -667,7 +745,7 @@
 	echo "</tr>\n";
 	echo "<tr>\n";
 	echo "<td class='vtable' align='left'>\n";
-	echo "<select name='".$instance_id."' id='".$instance_id."' class='formfld' ".(permission_exists('recording_play') || permission_exists('recording_download') ? "onchange=\"recording_reset('".$instance_id."'); set_playable('".$instance_id."', this.value, this.options[this.selectedIndex].parentNode.getAttribute('data-type'));\"" : null).">\n";
+	echo "<select name='".$instance_id."' id='".$instance_id."' class='formfld searchable_select' ".(permission_exists('recording_play') || permission_exists('recording_download') ? "onchange=\"recording_reset('".$instance_id."'); set_playable('".$instance_id."', this.value, this.options[this.selectedIndex].parentNode.getAttribute('data-type'));\"" : null).">\n";
 	echo "	<option value=''></option>\n";
 	$found = $playable = false;
 	if (!empty($audio_files) && is_array($audio_files) && @sizeof($audio_files) != 0) {

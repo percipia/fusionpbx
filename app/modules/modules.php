@@ -17,7 +17,7 @@
 
 	The Initial Developer of the Original Code is
 	Mark J Crane <markjcrane@fusionpbx.com>
-	Portions created by the Initial Developer are Copyright (C) 2008-2020
+	Portions created by the Initial Developer are Copyright (C) 2008-2026
 	the Initial Developer. All Rights Reserved.
 
 	Contributor(s):
@@ -49,11 +49,11 @@
 	if (!empty($_POST['modules'])) {
 		$modules = $_POST['modules'];
 	}
-	if (!empty($_POST['action'])) {
+	if (!empty($_POST['action']) && is_string($_POST['action'])) {
 		$action = $_POST['action'];
 	}
-	if (!empty($_POST['search'])) {
-		$search = $_POST['search'] ?? '';
+	if (!empty($_POST['search']) && is_string($_POST['search'])) {
+		$search = $_POST['search'];
 	}
 
 //set from session variables
@@ -114,7 +114,7 @@
 
 //show the msg
 	if ($msg) {
-		message::add($msg, 'negative', 5000);
+		message::add($msg, 'positive', 5000);
 	}
 
 //create token
@@ -173,6 +173,7 @@
 		$modifier = str_replace('  ', ' ', $modifier);
 		$modifier = str_replace(' ', '_', $modifier);
 		$modifier = strtolower(trim($modifier));
+		$modifier = preg_replace('/[^a-z0-9_]/', '', $modifier);
 		echo "\n";
 		echo "<tr class='list-header'>\n";
 		if (permission_exists('module_edit') || permission_exists('module_delete')) {
@@ -200,7 +201,7 @@
 			if ($previous_category != $row["module_category"]) {
 				echo "<tr>\n";
 				echo "<td colspan='7' class='no-link'>\n";
-				echo ($previous_category != '' ? '<br />' : null)."<b>".$row["module_category"]."</b>";
+				echo ($previous_category != '' ? '<br />' : null)."<b>".escape($row["module_category"])."</b>";
 				echo "</td>\n";
 				echo "</tr>\n";
 				write_header($row["module_category"]);
@@ -216,6 +217,7 @@
 				$modifier = str_replace('/', '', $modifier);
 				$modifier = str_replace('  ', ' ', $modifier);
 				$modifier = str_replace(' ', '_', $modifier);
+				$modifier = preg_replace('/[^a-z0-9_]/', '', $modifier);
 				echo "	<td class='checkbox'>\n";
 				echo "		<input type='checkbox' name='modules[$x][checked]' id='checkbox_".$x."' class='checkbox_".$modifier."' value='true' onclick=\"checkbox_on_change(this); if (!this.checked) { document.getElementById('checkbox_all_".$modifier."').checked = false; }\">\n";
 				echo "		<input type='hidden' name='modules[$x][uuid]' value='".escape($row['module_uuid'])."' />\n";

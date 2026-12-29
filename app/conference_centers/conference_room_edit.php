@@ -17,7 +17,7 @@
 
 	The Initial Developer of the Original Code is
 	Mark J Crane <markjcrane@fusionpbx.com>
-	Portions created by the Initial Developer are Copyright (C) 2008-2025
+	Portions created by the Initial Developer are Copyright (C) 2008-2026
 	the Initial Developer. All Rights Reserved.
 
 	Contributor(s):
@@ -46,6 +46,28 @@
 	$account_code = '';
 	$description = '';
 
+// Set variables from GET parameters
+	$page = is_numeric($_GET['page'] ?? '') ? $_GET['page'] : 0;
+	$order_by = preg_replace('#[^a-zA-Z0-9_\-]#', '', $_GET['order_by'] ?? '');
+	$order = ($_GET['order'] ?? '') === 'desc' ? 'desc' : 'asc';
+	$search = $_GET['search'] ?? '';
+
+// Build the query string
+	$param = [];
+	if (!empty($page)) {
+		$param['page'] = $page;
+	}
+	if (!empty($_GET['order_by'])) {
+		$param['order_by'] = $order_by;
+	}
+	if (!empty($_GET['order'])) {
+		$param['order'] = $order;
+	}
+	if (!empty($search)) {
+		$param['search'] = $search;
+	}
+	$query_string = http_build_query($param);
+
 //action add or update
 	if (!empty($_REQUEST["id"]) && is_uuid($_REQUEST["id"])) {
 		$action = "update";
@@ -54,6 +76,29 @@
 	else {
 		$action = "add";
 	}
+
+//verify the conference room belongs to the current domain
+	$checked_uuids = [];
+	if (is_uuid($_REQUEST["id"] ?? '')) {
+		$checked_uuids[] = $_REQUEST["id"];
+	}
+	if (is_uuid($_REQUEST["conference_room_uuid"] ?? '')) {
+		$checked_uuids[] = $_REQUEST["conference_room_uuid"];
+	}
+	foreach ($checked_uuids as $checked_uuid) {
+		$sql = "select conference_room_uuid from v_conference_rooms ";
+		$sql .= "where conference_room_uuid = :conference_room_uuid ";
+		$sql .= "and domain_uuid = :domain_uuid ";
+		$parameters['conference_room_uuid'] = $checked_uuid;
+		$parameters['domain_uuid'] = $_SESSION['domain_uuid'];
+		$row = $database->select($sql, $parameters, 'row');
+		if (empty($row)) {
+			echo "access denied";
+			exit;
+		}
+		unset($sql, $parameters, $row);
+	}
+	unset($checked_uuids);
 
 //get http post variables and set them to php variables
 	if (!empty($_POST)) {
@@ -174,6 +219,7 @@
 	unset($sql, $parameters);
 
 //generate the pin numbers
+	$pin_length = (empty($pin_length)) ? '9' : $pin_length;
 	if (empty($moderator_pin)) {
 		$moderator_pin = get_conference_pin($pin_length, $conference_room_uuid ?? null);
 	}
@@ -184,6 +230,14 @@
 //delete the user
 	if (!empty($_GET["a"]) && $_GET["a"] == "delete" && permission_exists('conference_room_delete')) {
 		if (is_uuid($_REQUEST["conference_room_user_uuid"])) {
+			//validate the token
+				$token = new token;
+				if (!$token->validate($_SERVER['PHP_SELF'])) {
+					message::add($text['message-invalid_token'],'negative');
+					header('Location: conference_rooms.php'.($query_string ? '?'.$query_string : ''));
+					exit;
+				}
+
 			//set the variables
 				$conference_room_user_uuid = $_REQUEST["conference_room_user_uuid"];
 				$conference_room_uuid = $_REQUEST["conference_room_uuid"];
@@ -203,7 +257,7 @@
 		}
 
 		message::add($text['message-delete']);
-		header("Location: conference_room_edit.php?id=".escape($conference_room_uuid));
+		header("Location: conference_room_edit.php?id=".urlencode($conference_room_uuid).($query_string ? '&'.$query_string : ''));
 		return;
 	}
 
@@ -222,7 +276,7 @@
 			$token = new token;
 			if (!$token->validate($_SERVER['PHP_SELF'])) {
 				message::add($text['message-invalid_token'],'negative');
-				header('Location: conference_rooms.php');
+				header('Location: conference_rooms.php'.($query_string ? '?'.$query_string : ''));
 				exit;
 			}
 
@@ -436,7 +490,7 @@
 				}
 
 				//redirect
-				header("Location: conference_room_edit.php?id=".escape($conference_room_uuid));
+				header("Location: conference_room_edit.php?id=".urlencode($conference_room_uuid).($query_string ? '&'.$query_string : ''));
 				exit;
 			}
 	}
@@ -549,7 +603,7 @@
 	echo "<div class='action_bar' id='action_bar'>\n";
 	echo "	<div class='heading'><b>".$text['title-conference_room']."</b></div>\n";
 	echo "	<div class='actions'>\n";
-	echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$settings->get('theme', 'button_icon_back'),'id'=>'btn_back','link'=>'conference_rooms.php']);
+	echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$settings->get('theme', 'button_icon_back'),'id'=>'btn_back','link'=>'conference_rooms.php'.($query_string ? '?'.$query_string : '')]);
 	if (!empty($conference_room_uuid) && is_uuid($conference_room_uuid)) {
 		if (permission_exists('conference_interactive_view')) {
 			echo button::create(['type'=>'button','label'=>$text['button-view'],'icon'=>$settings->get('theme', 'button_icon_view'),'style'=>'margin-left: 15px;','link'=>'../conferences_active/conference_interactive.php?c='.urlencode($conference_room_uuid)]);
@@ -622,7 +676,7 @@
 				echo "				<td class='vtable'>".escape($row['username'])."</td>\n";
 				echo "				<td style='width: 25px;' align='right'>\n";
 				if (permission_exists('conference_room_delete')) {
-					echo "					<a href='conference_room_edit.php?conference_room_user_uuid=".escape($row['conference_room_user_uuid'])."&conference_room_uuid=".escape($conference_room_uuid)."&a=delete' alt='delete' onclick=\"return confirm(".$text['confirm-delete'].")\">$v_link_label_delete</a>\n";
+					echo "					<a href='conference_room_edit.php?conference_room_user_uuid=".urlencode($row['conference_room_user_uuid'])."&conference_room_uuid=".urlencode($conference_room_uuid)."&a=delete&".$token['name']."=".$token['hash']."' alt='delete' onclick=\"return confirm(".$text['confirm-delete'].")\">$v_link_label_delete</a>\n";
 				}
 				echo "				</td>\n";
 				echo "			</tr>\n";

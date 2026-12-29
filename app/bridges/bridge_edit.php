@@ -17,7 +17,7 @@
 
 	The Initial Developer of the Original Code is
 	Mark J Crane <markjcrane@fusionpbx.com>
-	Portions created by the Initial Developer are Copyright (C) 2018-2025
+	Portions created by the Initial Developer are Copyright (C) 2018-2026
 	the Initial Developer. All Rights Reserved.
 */
 
@@ -34,6 +34,32 @@
 //add multi-lingual support
 	$language = new text;
 	$text = $language->get();
+
+// Set variables from GET parameters
+	$page = is_numeric($_GET['page'] ?? '') ? $_GET['page'] : 0;
+	$order_by = preg_replace('#[^a-zA-Z0-9_\-]#', '', $_GET['order_by'] ?? '');
+	$order = ($_GET['order'] ?? '') === 'desc' ? 'desc' : 'asc';
+	$search = $_GET['search'] ?? '';
+	$show = $_GET['show'] ?? '';
+
+// Build the query string
+	$param = [];
+	if (!empty($page)) {
+		$param['page'] = $page;
+	}
+	if (!empty($_GET['order_by'])) {
+		$param['order_by'] = $order_by;
+	}
+	if (!empty($_GET['order'])) {
+		$param['order'] = $order;
+	}
+	if (!empty($search)) {
+		$param['search'] = $search;
+	}
+	if (!empty($show) && $show == 'all' && permission_exists('bridge_all')) {
+		$param['show'] = $show;
+	}
+	$query_string = http_build_query($param);
 
 //action add or update
 	if (!empty($_REQUEST["id"]) && is_uuid($_REQUEST["id"])) {
@@ -65,6 +91,24 @@
 		$bridge_description = $_POST["bridge_description"];
 	}
 
+//verify the bridge belongs to the current domain unless allowed to access all domains
+	if (!permission_exists('bridge_all')) {
+		$bridge_id = !empty($bridge_uuid) ? $bridge_uuid : ($_REQUEST["id"] ?? '');
+		if (is_uuid($bridge_id)) {
+			$sql = "select bridge_uuid from v_bridges ";
+			$sql .= "where (domain_uuid = :domain_uuid or domain_uuid is null) ";
+			$sql .= "and bridge_uuid = :bridge_uuid ";
+			$parameters['domain_uuid'] = $_SESSION['domain_uuid'];
+			$parameters['bridge_uuid'] = $bridge_id;
+			$row = $database->select($sql, $parameters, 'row');
+			if (empty($row)) {
+				echo "access denied";
+				exit;
+			}
+			unset($sql, $parameters, $row);
+		}
+	}
+
 //process the user data and save it to the database
 	if (!empty($_POST) && empty($_POST["persistformvar"])) {
 
@@ -78,7 +122,7 @@
 						$obj = new bridges;
 						$obj->delete($array);
 					//redirect
-						header('Location: bridges.php');
+						header('Location: bridges.php'.($query_string ? '?'.$query_string : ''));
 						exit;
 				}
 			}
@@ -92,7 +136,7 @@
 			$token = new token;
 			if (!$token->validate($_SERVER['PHP_SELF'])) {
 				message::add($text['message-invalid_token'],'negative');
-				header('Location: bridges.php');
+				header('Location: bridges.php'.($query_string ? '?'.$query_string : ''));
 				exit;
 			}
 
@@ -182,14 +226,14 @@
 				if ($action == "update") {
 					$_SESSION["message"] = $text['message-update'];
 				}
-				header('Location: bridges.php');
+				header('Location: bridges.php'.($query_string ? '?'.$query_string : ''));
 				return;
 			}
 	}
 
 //pre-populate the form
-	if (!empty($_GET) && is_array($_GET) && (empty($_POST["persistformvar"]) || $_POST["persistformvar"] != "true")) {
-		$bridge_uuid = $_GET["id"];
+	if (!empty($_GET['id']) && is_uuid($_GET['id']) && (empty($_POST["persistformvar"]) || $_POST["persistformvar"] != "true")) {
+		$bridge_uuid = $_GET['id'];
 		$sql = "select * from v_bridges ";
 		$sql .= "where bridge_uuid = :bridge_uuid ";
 		$parameters['bridge_uuid'] = $bridge_uuid;
@@ -388,7 +432,7 @@
 	echo "\n";
 	if (!empty($bridge_action)) {
 		echo "	window.onload = function() {\n";
-		echo "		action_control('".$bridge_action."');\n";
+		echo "		action_control(".json_encode((string) $bridge_action, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP).");\n";
 		echo "	};\n";
 	}
 	echo "</script>\n";
@@ -399,7 +443,7 @@
 	echo "<div class='action_bar' id='action_bar'>\n";
 	echo "	<div class='heading'><b>".$text['title-bridge']."</b></div>\n";
 	echo "	<div class='actions'>\n";
-	echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$settings->get('theme', 'button_icon_back'),'id'=>'btn_back','style'=>'margin-right: 15px;','link'=>'bridges.php']);
+	echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$settings->get('theme', 'button_icon_back'),'id'=>'btn_back','style'=>'margin-right: 15px;','link'=>'bridges.php'.($query_string ? '?'.$query_string : '')]);
 	if ($action == 'update' && permission_exists('bridge_delete')) {
 		echo button::create(['type'=>'button','label'=>$text['button-delete'],'icon'=>$settings->get('theme', 'button_icon_delete'),'name'=>'btn_delete','style'=>'margin-right: 15px;','onclick'=>"modal_open('modal-delete','btn_delete');"]);
 	}
@@ -452,7 +496,7 @@
 		$i = 0;
 		foreach($bridge_variables as $row) {
 			if ($i > 0) { echo "<br >\n"; }
-			echo "	<input class='formfld' type='text' name='bridge_variables[".$row['name']."]' placeholder='".$row['label']."' maxlength='255' value='".escape($row['value'])."'>\n";
+			echo "	<input class='formfld' type='text' name='bridge_variables[".escape($row['name'])."]' placeholder='".escape($row['label'])."' maxlength='255' value='".escape($row['value'])."'>\n";
 			$i++;
 		}
 		echo "<br />\n";
@@ -470,7 +514,7 @@
 	echo "		<option value=''></option>\n";
 	foreach ($sip_profiles as $row) {
 		if (!empty($bridge_profile) && $bridge_profile == $row["sip_profile_name"]) {
-			echo "	<option value='".$row['sip_profile_name']."' selected='selected'>".escape($row["sip_profile_name"])."</option>\n";
+			echo "	<option value='".escape($row['sip_profile_name'])."' selected='selected'>".escape($row["sip_profile_name"])."</option>\n";
 		}
 		else {
 			echo "	<option value='".escape($row["sip_profile_name"])."'>".escape($row["sip_profile_name"])."</option>\n";
@@ -505,7 +549,7 @@
 					}
 					if (empty($domain_name)) { $domain_name = $text['label-global']; }
 					echo "</optgroup>";
-					echo "<optgroup label='&nbsp; &nbsp;".$domain_name."'>\n";
+					echo "<optgroup label='&nbsp; &nbsp;".escape($domain_name)."'>\n";
 				}
 				if (!empty($bridge_gateways) && is_array($bridge_gateways) && $row['gateway_uuid'] == $bridge_gateways[$x]) {
 					echo "<option value=\"".escape($row['gateway_uuid']).":".escape($row['gateway'])."\" selected=\"selected\">".escape($row['gateway'])."</option>\n"; //." db:".$row['gateway_uuid']." bg:".$bridge_gateways[$x]

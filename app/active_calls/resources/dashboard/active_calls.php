@@ -28,9 +28,9 @@ $project_root = dirname(__DIR__, 4);
 
 //includes files
 require_once "$project_root/resources/require.php";
-
-//check permisions
 require_once "$project_root/resources/check_auth.php";
+
+//check permissions
 if (!permission_exists('call_active_view')) {
 	return;
 }
@@ -57,7 +57,7 @@ echo "<div class='hud_box'>\n";
 
 //create a token
 $token = (new token())->create($_SERVER['PHP_SELF']);
-echo "  <input id='current_context' type='hidden' name='current_context' value='" . $_SESSION['domain_name'] . "'>\n";
+echo "  <input id='current_context' type='hidden' name='current_context' value='" . escape($_SESSION['domain_name'] ?? '') . "'>\n";
 echo "	<input id='token' type='hidden' name='" . $token['name'] . "' value='" . $token['hash'] . "'>\n";
 
 //subscribe to service
@@ -68,8 +68,11 @@ $c = 0;
 $row_style["0"] = "row_style0";
 $row_style["1"] = "row_style1";
 
+// From the include statement
+global $widget_chart_type;
+
 //icon and count
-echo "<div class='hud_content' ".($widget_details_state == "disabled" ?: "onclick=\"$('#hud_active_calls_details').slideToggle('fast');\"").">\n";
+echo "<div class='hud_content' ".($widget_details_state == "disabled" ?: "onclick=\"ui_effects.slide_toggle('hud_active_calls_details', 200);\"").">\n";
 	echo "<span class='hud_title'><a onclick=\"document.location.href='".PROJECT_PATH."/app/active_calls/active_calls.php'\">".escape($widget_label)."</a></span>\n";
 	if ($widget_chart_type == 'line') {
 		echo "<div class='hud_chart' style='width: 90%; height: 80%'>\n";
@@ -113,8 +116,8 @@ echo "<script src='/app/active_calls/resources/javascript/arrows.js?v=$version'>
 	const callsMap = new Map();
 
 	var showAll = false;
-	const websockets_domain_name = '<?= $_SESSION['domain_name'] ?>';
-    const active_calls_widget_chart_type = '<?= $widget_chart_type ?>';
+	const websockets_domain_name = <?= json_encode((string) ($_SESSION['domain_name'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
+    const active_calls_widget_chart_type = <?= json_encode((string) ($widget_chart_type ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
 
 	// push PHP values into JS
 	const authToken = {
@@ -235,14 +238,16 @@ $user['extensions'] = [];
 if (!empty($_SESSION['user']['extension'])) {
 	echo "const extension = {\n";
 	foreach ($_SESSION['user']['extension'] as $user) {
-		echo "		extension_uuid: '" . $user['extension_uuid'] . "',\n";
-		echo "		extension: '" . $user['user'] . "',\n";
-		if (strlen($user['number_alias']) > 0) {
+		echo "		domain_name: " . json_encode((string) ($user['domain_name'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) . ",\n";
+		echo "		extension_uuid: " . json_encode((string) ($user['extension_uuid'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) . ",\n";
+		echo "		extension: " . json_encode((string) ($user['user'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) . ",\n";
+		if (!empty($user['number_alias'])) {
 			$user_contact = $user['number_alias'];
-		} else {
+		}
+		else {
 			$user_contact = $user['user'];
 		}
-		echo "		extension_destination: '$user_contact',\n";
+		echo "		extension_destination: " . json_encode((string) $user_contact, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) . ",\n";
 		$user['extensions'][$user['extension_uuid']] = $user_contact;
 	}
 	echo "	last_entry_so_no_comma: '-100'";
@@ -252,7 +257,7 @@ if (!empty($_SESSION['user']['extension'])) {
 
 	const colors = {
 		RINGING: 'blue',
-		CONNECTED: '<?php echo $settings->get('theme', 'heading_count_background_color', '#28a745'); ?>',
+		CONNECTED: <?php echo json_encode((string) ($settings->get('theme', 'heading_count_background_color', '#28a745')), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>,
 		HANGUP: 'red',
 		INACTIVE: 'black'
 	}
@@ -360,10 +365,6 @@ if (!empty($_SESSION['user']['extension'])) {
 
 	// Ringing, Answer, Hangup
 	function channel_callstate_event(call) {
-		if (call === null || typeof call !== 'object') {
-			return;
-		}
-
 		const state = normalize_answer_state(call);
 		call.answer_state = state;
 		//update color
@@ -373,6 +374,7 @@ if (!empty($_SESSION['user']['extension'])) {
 		//create a row for the call
 		if (row === null) {
 			new_call(call);
+			row = document.getElementById(uuid);
 		}
 		const other_leg_rdnis = call.other_leg_rdnis ?? '';
 		const other_leg_unique_id = call.other_leg_unique_id ?? '';
@@ -382,9 +384,9 @@ if (!empty($_SESSION['user']['extension'])) {
 				update_call(call);
 				replace_arrow_color(uuid, colors.RINGING);
 				//enforce a local arrow for eavesdrop
-				if (call.caller_caller_id_name === '<?= $text['label-eavesdrop'] ?>') {
+				if (call.caller_caller_id_name === <?= json_encode((string) ($text['label-eavesdrop'] ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>) {
 					replace_arrow_icon(uuid, 'local');
-					row.dataset.forced_direction = 'local';
+					if (row !== null) row.dataset.forced_direction = 'local';
 				}
 				//calls with an rdnis means that it came from an outside source
 				if (other_leg_rdnis !== '') {
@@ -392,7 +394,7 @@ if (!empty($_SESSION['user']['extension'])) {
 				} else {
 					if (other_leg_unique_id !== '') {
 						const matched_call = document.getElementById(other_leg_unique_id);
-						if (matched_call.dataset.forced_direction) {
+						if (matched_call && matched_call.dataset.forced_direction) {
 							replace_arrow_icon(uuid, matched_call.dataset.forced_direction);
 						}
 					} else {
@@ -416,10 +418,6 @@ if (!empty($_SESSION['user']['extension'])) {
 	}
 
 	function normalize_answer_state(call) {
-		if (call === null || typeof call !== 'object') {
-			return '';
-		}
-
 		const answer_state = String(call.answer_state ?? '').toLowerCase();
 		if (answer_state !== 'ringing') {
 			return answer_state;
@@ -511,6 +509,13 @@ if (!empty($_SESSION['user']['extension'])) {
 		}
 	}
 
+	// Escape a string for safe insertion into HTML (prevents XSS from caller-supplied values)
+	function escape_html(value) {
+		return String(value ?? '').replace(/[&<>"']/g, c => ({
+			'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+		}[c]));
+	}
+
 	function new_call(call) {
 		//console.log(call);
 		const tbody = document.getElementById("active_calls_body");
@@ -530,9 +535,9 @@ if (!empty($_SESSION['user']['extension'])) {
 
 			// start string block
 			row.innerHTML = `<?php
-echo '<td id="caller_id_number_${uuid}">${call.caller_caller_id_number}</td>' . PHP_EOL;
-echo '<td id="destination_${uuid}">${call.caller_destination_number}</td>' . PHP_EOL;
-echo '<td id="answer_state_${uuid}">${call.answer_state}</td>' . PHP_EOL;
+echo '<td id="caller_id_number_${uuid}">${escape_html(call.caller_caller_id_number)}</td>' . PHP_EOL;
+echo '<td id="destination_${uuid}">${escape_html(call.caller_destination_number)}</td>' . PHP_EOL;
+echo '<td id="answer_state_${uuid}">${escape_html(call.answer_state)}</td>' . PHP_EOL;
 echo '<td id="duration_${uuid}"></td>'.PHP_EOL;
 ?>`;
 //end string block
@@ -566,6 +571,17 @@ echo '<td id="duration_${uuid}"></td>'.PHP_EOL;
 			const caller_caller_id_number = call.caller_caller_id_number ?? '';
 			const caller_destination_number = call.caller_destination_number ?? '';
 			const answer_state = call.answer_state ?? '';
+
+			<?php
+			//screen pop - search for contact using the caller ID number
+			if ($settings->get('active_calls', 'screen_pop_enabled', 'true')) {
+				$default_url = 'https://' . $_SESSION['user']['domain_name'] . '/core/contacts/contacts.php?search=';
+				echo "if (answer_state == 'ringing' && call.channel_presence_id == extension.extension_destination + '@' + extension.domain_name) {\n";
+				echo "	url = '" . $settings->get('active_calls', 'screen_pop_url', $default_url)."' + caller_caller_id_number;\n";
+				echo "	window.open(url, '_blank');\n";
+				echo "}\n";
+			}
+			?>
 
 			//update table cells
 			update_call_element(`caller_id_number_${uuid}`, caller_caller_id_number);

@@ -17,7 +17,7 @@
 
 	The Initial Developer of the Original Code is
 	Mark J Crane <markjcrane@fusionpbx.com>
-	Portions created by the Initial Developer are Copyright (C) 2008-2025
+	Portions created by the Initial Developer are Copyright (C) 2008-2026
 	the Initial Developer. All Rights Reserved.
 
 	Contributor(s):
@@ -49,11 +49,24 @@
 
 //get the http get values and set them as php variables
 	$voicemail_id = $_REQUEST["id"] ?? '';
-	$order_by = $_GET["order_by"] ?? '';
-	$order = $_GET["order"] ?? '';
+	$order_by = preg_replace('#[^a-zA-Z0-9_\-]#', '', $_GET["order_by"] ?? '');
+	$order = ($_GET["order"] ?? '') === 'desc' ? 'desc' : 'asc';
+
+//the voicemail id is used to build file system paths, only allow a numeric value
+	if ($voicemail_id !== '' && !is_numeric($voicemail_id)) {
+		echo "access denied";
+		return;
+	}
 
 //set the back button url
-	$_SESSION['back'][$_SERVER['PHP_SELF']] = !empty($_GET['back']) ? urldecode($_GET['back']) : $_SESSION['back'][$_SERVER['PHP_SELF']] ?? '';
+	//only accept a relative, same-origin path for the untrusted 'back' parameter
+	//to prevent reflected XSS (e.g. back=javascript:...) and open redirect
+	$back_url = !empty($_GET['back']) ? urldecode($_GET['back']) : '';
+	if ($back_url === '' || !is_safe_relative_url($back_url)) {
+		//ignore the untrusted value; keep the previously stored path
+		$back_url = $_SESSION['back'][$_SERVER['PHP_SELF']] ?? '';
+	}
+	$_SESSION['back'][$_SERVER['PHP_SELF']] = $back_url;
 
 //define order by default
 	if ($order_by == '') {
@@ -88,9 +101,14 @@
 	if (!empty($_GET['a']) && $_GET['a'] == "download" && (permission_exists('voicemail_greeting_play') || permission_exists('voicemail_greeting_download'))) {
 		if ($_GET['type'] == "rec") {
 			//get the id
-			$voicemail_greeting_uuid = $_GET['uuid'];
+			$voicemail_greeting_uuid = $_GET['uuid'] ?? '';
 
-			//get voicemail greeting details from db
+			//the greeting uuid is used to look up the recording, require a valid uuid
+			if (!is_uuid($voicemail_greeting_uuid)) {
+				exit;
+			}
+
+			//get voicemail greeting details from db, restrict the results to the current voicemail box when known
 			$sql = "select greeting_filename, greeting_base64, greeting_id ";
 			$sql .= "from v_voicemail_greetings ";
 			$sql .= "where domain_uuid = :domain_uuid ";
@@ -98,9 +116,14 @@
 			$parameters = [];
 			$parameters['domain_uuid'] = $_SESSION['domain_uuid'];
 			$parameters['voicemail_greeting_uuid'] = $voicemail_greeting_uuid;
+			if ($voicemail_id !== '') {
+				$sql .= "and voicemail_id = :voicemail_id ";
+				$parameters['voicemail_id'] = $voicemail_id;
+			}
 			$row = $database->select($sql, $parameters, 'row');
 			if (is_array($row) && @sizeof($row) != 0) {
-				$greeting_filename = $row['greeting_filename'];
+				//the stored file name is used to build a file system path, remove any path components
+				$greeting_filename = basename((string)$row['greeting_filename']);
 				$greeting_id = $row['greeting_id'];
 				if (!empty($settings->get('voicemail', 'storage_type')) && $settings->get('voicemail', 'storage_type') == 'base64' && $row['greeting_base64'] != '') {
 					$greeting_decoded = base64_decode($row['greeting_base64']);
@@ -125,7 +148,7 @@
 						case "ogg" : header("Content-Type: audio/ogg"); break;
 					}
 				}
-				header('Content-Disposition: attachment; filename="'.$greeting_filename.'"');
+				header('Content-Disposition: attachment; filename="'.addcslashes($greeting_filename, "\"\\").'"');
 				header("Cache-Control: no-cache, must-revalidate"); // HTTP/1.1
 				header("Expires: Sat, 26 Jul 1997 05:00:00 GMT"); // Date in the past
 				if (!empty($_GET['t']) && $_GET['t'] == "bin") {
@@ -171,8 +194,8 @@
 		}
 
 		//get the file extension
-		$file_ext = pathinfo($_FILES['file']['name'], PATHINFO_EXTENSION);
 		$file_name = $_FILES['file']['name'];
+		$file_ext = strtolower(pathinfo($file_name, PATHINFO_EXTENSION));
 
 		//define the allowed file extensions
 		$allowed_extensions = ['wav', 'mp3', 'ogg'];
@@ -232,7 +255,7 @@
 			$array['voicemail_greetings'][$x]['greeting_filename'] = $greeting_file_name;
 			$array['voicemail_greetings'][$x]['greeting_description'] = '';
 			if (!empty($settings->get('voicemail', 'storage_type')) && $settings->get('voicemail', 'storage_type') == 'base64') {
-				$array['voicemail_greetings'][$x]['greeting_base64'] = base64_encode(file_get_contents($greeting_dir.'/'.$file_name));
+				$array['voicemail_greetings'][$x]['greeting_base64'] = base64_encode(file_get_contents($greeting_dir.'/'.$greeting_file_name));
 			}
 
 			//save the array
@@ -274,8 +297,19 @@
 
 //set the greeting
 	if (!empty($_REQUEST['action']) && $_REQUEST['action'] == "set") {
-		//save the greeting_id to a variable
-		$greeting_id = $_REQUEST['greeting_id'];
+		//validate the token
+		$token = new token;
+		if (!$token->validate($_SERVER['PHP_SELF'])) {
+			message::add($text['message-invalid_token'],'negative');
+			header('Location: voicemail_greetings.php?id='.urlencode($voicemail_id));
+			exit;
+		}
+
+		//save the greeting_id to a variable, only allow a whole number
+		$greeting_id = $_REQUEST['greeting_id'] ?? '';
+		if (!is_scalar($greeting_id) || !ctype_digit((string)$greeting_id)) {
+			exit;
+		}
 
 		//set the greeting_id
 		$sql = "update v_voicemails ";
@@ -349,7 +383,7 @@
 //file type check script
 	echo "<script language='JavaScript' type='text/javascript'>\n";
 	echo "	function check_file_type(file_input) {\n";
-	echo "		file_ext = file_input.value.substr((~-file_input.value.lastIndexOf('.') >>> 0) + 2);\n";
+	echo "		file_ext = file_input.value.substr((~-file_input.value.lastIndexOf('.') >>> 0) + 2).toLowerCase();\n";
 	echo "		if (file_ext != 'mp3' && file_ext != 'wav' && file_ext != 'ogg' && file_ext != '') {\n";
 	echo "			display_message(\"".$text['message-unsupported_file_type']."\", 'negative', '2750');\n";
 	echo "			document.getElementById('form_upload').reset();\n";
@@ -373,9 +407,9 @@
 		echo "	<input type='hidden' name='id' value='".escape($voicemail_id)."'>\n";
 		echo "	<input type='hidden' name='type' value='rec'>\n";
 		echo "	<input type='hidden' name='".$token['name']."' value='".$token['hash']."'>\n";
-		echo button::create(['type'=>'button','label'=>$text['button-upload'],'icon'=>$settings->get('theme', 'button_icon_add'),'id'=>'btn_upload','style'=>(!$margin_left ? 'margin-left: 15px;' : null),'onclick'=>"$(this).fadeOut(250, function(){ $('span#form_upload').fadeIn(250); document.getElementById('ulfile').click(); });"]);
-		echo "	<span id='form_upload' style='display: none;'>";
-		echo button::create(['label'=>$text['button-cancel'],'icon'=>$settings->get('theme', 'button_icon_cancel'),'type'=>'button','id'=>'btn_upload_cancel','style'=>'margin-left: 15px;','onclick'=>"$('span#form_upload').fadeOut(250, function(){ document.getElementById('form_upload').reset(); $('#btn_upload').fadeIn(250) });"]);
+		echo button::create(['type'=>'button','label'=>$text['button-upload'],'icon'=>$settings->get('theme', 'button_icon_add'),'id'=>'btn_upload','style'=>(!$margin_left ? 'margin-left: 15px;' : null),'onclick'=>"ui_effects.fade_out(this, 250, function(){ ui_effects.fade_in('span_form_upload', 250); document.getElementById('ulfile').click(); });"]);
+		echo "	<span id='span_form_upload' style='display: none;'>";
+		echo button::create(['label'=>$text['button-cancel'],'icon'=>$settings->get('theme', 'button_icon_cancel'),'type'=>'button','id'=>'btn_upload_cancel','style'=>'margin-left: 15px;','onclick'=>"ui_effects.fade_out('span_form_upload', 250, function(){ document.getElementById('form_upload').reset(); ui_effects.fade_in('btn_upload', 250) });"]);
 		echo "		<input type='text' class='txt' style='width: 100px; cursor: pointer;' id='filename' placeholder='Select...' onclick=\"document.getElementById('ulfile').click(); this.blur();\" onfocus='this.blur();'>";
 		echo "		<input type='file' id='ulfile' name='file' style='display: none;' accept='.wav,.mp3,.ogg' onchange=\"document.getElementById('filename').value = this.files.item(0).name; check_file_type(this);\">";
 		echo button::create(['type'=>'submit','label'=>$text['button-upload'],'icon'=>$settings->get('theme', 'button_icon_upload')]);
@@ -470,7 +504,7 @@
 			}
 			echo "	<td class='center no-link'>";
 			$selected = ($row['greeting_id'] == $selected_greeting_id) ? true : false;
-			echo 		"<input type='radio' onclick=\"window.location='".PROJECT_PATH."/app/voicemail_greetings/voicemail_greetings.php?id=".escape($voicemail_id)."&greeting_id=".escape($row['greeting_id'])."&action=set&order_by=".$order_by."&order=".$order."';\" name='greeting_id' value='".escape($row['greeting_id'])."' ".(($selected) ? "checked='checked'" : null)." style='display: block; width: 20px; height: auto; margin: auto calc(50% - 10px);'>\n";
+			echo 		"<input type='radio' onclick=\"window.location='".PROJECT_PATH."/app/voicemail_greetings/voicemail_greetings.php?id=".urlencode($voicemail_id)."&greeting_id=".urlencode($row['greeting_id'])."&action=set&order_by=".$order_by."&order=".$order."&".$token['name']."=".$token['hash']."';\" name='greeting_id' value='".escape($row['greeting_id'])."' ".(($selected) ? "checked='checked'" : null)." style='display: block; width: 20px; height: auto; margin: auto calc(50% - 10px);'>\n";
 			echo "	</td>\n";
 			echo "	<td class='center'>".escape($row['greeting_id'])."</td>\n";
 			echo "	<td class='no-wrap'>";
@@ -495,11 +529,11 @@
 						case "mp3" : $greeting_type = "audio/mpeg"; break;
 						case "ogg" : $greeting_type = "audio/ogg"; break;
 					}
-					echo "<audio id='recording_audio_".escape($row['voicemail_greeting_uuid'])."' style='display: none;' preload='none' ontimeupdate=\"update_progress('".escape($row['voicemail_greeting_uuid'])."')\" onended=\"recording_reset('".escape($row['voicemail_greeting_uuid'])."');\" src=\"voicemail_greetings.php?id=".escape($voicemail_id)."&a=download&type=rec&uuid=".escape($row['voicemail_greeting_uuid'])."\" type='".$greeting_type."'></audio>";
+					echo "<audio id='recording_audio_".escape($row['voicemail_greeting_uuid'])."' style='display: none;' preload='none' ontimeupdate=\"update_progress('".escape($row['voicemail_greeting_uuid'])."')\" onended=\"recording_reset('".escape($row['voicemail_greeting_uuid'])."');\" src=\"voicemail_greetings.php?id=".urlencode($voicemail_id)."&a=download&type=rec&uuid=".urlencode($row['voicemail_greeting_uuid'])."\" type='".$greeting_type."'></audio>";
 					echo button::create(['type'=>'button','title'=>$text['label-play'].' / '.$text['label-pause'],'icon'=>$settings->get('theme', 'button_icon_play'),'id'=>'recording_button_'.escape($row['voicemail_greeting_uuid']),'onclick'=>"recording_play('".escape($row['voicemail_greeting_uuid'])."','".escape($voicemail_id).'|'.escape($row['voicemail_greeting_uuid'])."')"]);
 				}
 				if (permission_exists('voicemail_greeting_download')) {
-					echo button::create(['type'=>'button','title'=>$text['label-download'],'icon'=>$settings->get('theme', 'button_icon_download'),'link'=>"voicemail_greetings.php?a=download&type=rec&t=bin&id=".urlencode($voicemail_id)."&uuid=".escape($row['voicemail_greeting_uuid'])]);
+					echo button::create(['type'=>'button','title'=>$text['label-download'],'icon'=>$settings->get('theme', 'button_icon_download'),'link'=>"voicemail_greetings.php?a=download&type=rec&t=bin&id=".urlencode($voicemail_id)."&uuid=".urlencode($row['voicemail_greeting_uuid'])]);
 				}
 				echo "	</td>\n";
 			}
@@ -509,7 +543,9 @@
 				echo "	<td class='center no-wrap hide-xs'>".$file_size."</td>\n";
 			}
 			else {
-				if (file_exists($greeting_dir.'/'.$row['greeting_filename'])) {
+				//the stored file name is used to build a file system path, remove any path components
+				$greeting_stat_path = $greeting_dir.'/'.basename((string)$row['greeting_filename']);
+				if (file_exists($greeting_stat_path)) {
 					date_default_timezone_set($settings->get('domain', 'time_zone', date_default_timezone_get()));
 					if ($settings->get('domain', 'time_format') == '24h') {
 						$time_format = 'H:i:s';
@@ -517,8 +553,8 @@
 					else {
 						$time_format = 'h:i:s a';
 					}
-					$file_size = byte_convert(filesize($greeting_dir.'/'.$row['greeting_filename']));
-					$file_date = date("M d, Y ".$time_format, filemtime($greeting_dir.'/'.$row['greeting_filename']));
+					$file_size = byte_convert(filesize($greeting_stat_path));
+					$file_date = date("M d, Y ".$time_format, filemtime($greeting_stat_path));
 				} else {
 					$file_size = 0;
 					$file_date = '';

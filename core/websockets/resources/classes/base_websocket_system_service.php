@@ -1,7 +1,7 @@
 <?php
 
 /**
- * Description of base_websocket_system_service 
+ * Description of base_websocket_system_service
  *
  * @author Tim Fry <tim@fusionpbx.com>
  */
@@ -12,12 +12,14 @@ abstract class base_websocket_system_service extends service implements websocke
 
 	/**
 	 * Sets a time to fire the on_timer function
+	 *
 	 * @var int|null
 	 */
 	protected $timer_expire_time = null;
 
 	/**
 	 * Websocket client
+	 *
 	 * @var websocket_client $ws_client
 	 */
 	protected $ws_client;
@@ -26,6 +28,7 @@ abstract class base_websocket_system_service extends service implements websocke
 
 	/**
 	 * Array of topics and their callbacks
+	 *
 	 * @var array
 	 */
 	protected $topics;
@@ -35,24 +38,46 @@ abstract class base_websocket_system_service extends service implements websocke
 	 * Listener is an array of socket and callback used to listen for events on the socket. When a listener is added,
 	 * the socket is added to the array of listeners. When the socket is closed, the listener is removed from the
 	 * array of listeners. When an event is received on the respective socket, the provided callback is called.
+	 *
 	 * @var array
 	 */
 	private $listeners;
 
+	/**
+	 * Outputs the version of the Service.
+	 *
+	 * @return void
+	 */
 	protected static function display_version(): void {
 		echo "System Dashboard Service 1.0\n";
 	}
 
 	/**
 	 * Set a timer to trigger the defined function every $seconds. To stop the timer, set the value to null
+	 *
 	 * @param int $seconds
+	 *
 	 * @return void
 	 * @see on_timer
 	 */
 	protected function set_timer(int $seconds, callable $callable): void {
 		$this->timers[] = ['expire_time' => time() + $seconds, 'callable' => $callable];
-    }
+	}
 
+	/**
+	 * Clear all active timers.
+	 *
+	 * @return void
+	 */
+	protected function clear_timers(): void {
+		$this->timers = [];
+	}
+
+	/**
+	 * Append command options to set the websockets port and host address
+	 *
+	 * @return void
+	 */
 	protected static function set_command_options() {
 		parent::append_command_option(
 			command_option::new()
@@ -74,10 +99,20 @@ abstract class base_websocket_system_service extends service implements websocke
 		);
 	}
 
+	/**
+	 * Sets the port for the WebSocket connection.
+	 *
+	 * @param int $port The new port number to use for the WebSocket connection
+	 */
 	protected static function set_websockets_port($port): void {
 		self::$websocket_port = $port;
 	}
 
+	/**
+	 * Set the host address for websockets connections.
+	 *
+	 * @param string $host The host address to use for websockets connections
+	 */
 	protected static function set_websockets_host_address($host): void {
 		self::$websocket_host = $host;
 	}
@@ -85,8 +120,9 @@ abstract class base_websocket_system_service extends service implements websocke
 	/**
 	 * Add a socket listener
 	 *
-	 * @param $socket
+	 * @param          $socket
 	 * @param callable $callback
+	 *
 	 * @return void
 	 */
 	protected function add_listener($socket, callable $callback, array $args = []): void {
@@ -108,6 +144,11 @@ abstract class base_websocket_system_service extends service implements websocke
 		}
 	}
 
+	/**
+	 * Main execution loop for handling WebSocket events and timers.
+	 *
+	 * @return int Exit code, indicating whether the process exited normally (0) or with an error (1).
+	 */
 	public function run(): int {
 		// set the timers property as an array
 		$this->timers = [];
@@ -168,7 +209,16 @@ abstract class base_websocket_system_service extends service implements websocke
 			if (!empty($read)) {
 				$write = $except = [];
 				// Wait for an event and timeout at 1/3 of a second so we can re-check all connections
-				if (false === stream_select($read, $write, $except, 0, 333333)) {
+				$select_result = @stream_select($read, $write, $except, 0, 333333);
+				if ($select_result === false) {
+					// A signal (for example SIGUSR1 during service reload) can interrupt stream_select().
+					// If this happens, keep running and let the loop continue with updated state.
+					$last_error = error_get_last();
+					$error_message = strtolower((string)($last_error['message'] ?? ''));
+					if (str_contains($error_message, 'interrupted system call')) {
+						continue;
+					}
+
 					// severe error encountered so exit
 					$this->running = false;
 					// Exit with non-zero exit code
@@ -202,7 +252,7 @@ abstract class base_websocket_system_service extends service implements websocke
 			// Timers can be set by child classes
 			if (!empty($this->timers)) {
 				// Check all timers
-				foreach($this->timers as $key => $array) {
+				foreach ($this->timers as $key => $array) {
 					// Check if the timer should be run
 					if (time() >= $array['expire_time']) {
 						// Get the callback function
@@ -224,13 +274,14 @@ abstract class base_websocket_system_service extends service implements websocke
 
 	/**
 	 * Connects to the web socket server using a websocket_client object
+	 *
 	 * @return bool True if connected and False if not able to connect
 	 */
 	protected function connect_to_ws_server(): bool {
 		if ($this->ws_client !== null && $this->ws_client->is_connected()) return true;
 
 		$host = self::$websocket_host ?? self::$config->get('websocket.host', '127.0.0.1');
-		$port = self::$websocket_port ?? self::$config->get('websocket.port', 8080);
+		$port = self::$websocket_port ?? self::$config->get('websocket.port', 8081);
 		try {
 			// Create a websocket client
 			$this->ws_client = new websocket_client("ws://$host:$port");
@@ -283,16 +334,20 @@ abstract class base_websocket_system_service extends service implements websocke
 
 	/**
 	 * Handles the message from the web socket client and triggers the appropriate requested topic event
-	 * @param resource $ws_client
+	 *
 	 * @return void
 	 */
 	private function handle_websocket_event() {
 		// Read the JSON string
 		$json_string = $this->ws_client->read();
 
-		// Nothing to do
+		// Nothing to do - connection may have been closed by server
 		if ($json_string === null) {
-			$this->warning('Message received from Websocket is empty');
+			if (!$this->ws_client->is_connected()) {
+				$this->notice('Websocket connection closed by server, will reconnect');
+			} else {
+				$this->warning('Message received from Websocket is empty');
+			}
 			return;
 		}
 
@@ -300,20 +355,27 @@ abstract class base_websocket_system_service extends service implements websocke
 
 		// Get the web socket message as an object
 		$message = websocket_message::create_from_json_message($json_string);
+		if (!($message instanceof websocket_message)) {
+			$this->warning('Invalid websocket message received; ignoring frame');
+			return;
+		}
+
+		$topic = $message->topic();
 
 		// Nothing to do
-		if (empty($message->topic())) {
-			$this->error("Message received does not have topic");
+		if (empty($topic)) {
+			$this->warning("Message received does not have topic. Message dropped.");
 			return;
 		}
 
 		// Call the registered topic event
-		$this->trigger_topic($message->topic, $message, $this->ws_client);
+		$this->trigger_topic($topic, $message, $this->ws_client);
 	}
 
 	/**
 	 * Call each of the registered events for the websocket topic that has arrived
-	 * @param string $topic
+	 *
+	 * @param string            $topic
 	 * @param websocket_message $websocket_message
 	 */
 	private function trigger_topic(string $topic, websocket_message $websocket_message) {
@@ -328,6 +390,11 @@ abstract class base_websocket_system_service extends service implements websocke
 		}
 	}
 
+	/**
+	 * Authenticate with the websocket server using a service token
+	 *
+	 * @param websocket_message $websocket_message The incoming websocket message that triggered this event
+	 */
 	protected function on_authenticate(websocket_message $websocket_message) {
 		$this->info("Authenticating with websocket server");
 		// Create a service token
@@ -341,7 +408,8 @@ abstract class base_websocket_system_service extends service implements websocke
 
 	/**
 	 * Allows the service to register a callback so when the topic arrives the callable is called
-	 * @param string $topic
+	 *
+	 * @param string   $topic
 	 * @param callable $callable
 	 */
 	protected function on_topic($topic, $callable) {
@@ -351,9 +419,19 @@ abstract class base_websocket_system_service extends service implements websocke
 		$this->topics[$topic][] = $callable;
 	}
 
+	/**
+	 * Send a websocket message to the client
+	 *
+	 * @param websocket_message $websocket_message The message to be sent
+	 */
 	protected function respond(websocket_message $websocket_message): void {
 		websocket_client::send($this->ws_client->socket(), $websocket_message);
 	}
 
+	/**
+	 * Register topics and associated callbacks.
+	 *
+	 * @return void
+	 */
 	abstract protected function register_topics(): void;
 }

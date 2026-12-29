@@ -17,7 +17,7 @@
 
  The Initial Developer of the Original Code is
  Mark J Crane <markjcrane@fusionpbx.com>
- Portions created by the Initial Developer are Copyright (C) 2008-2023
+ Portions created by the Initial Developer are Copyright (C) 2008-2026
  the Initial Developer. All Rights Reserved.
 
  Contributor(s):
@@ -71,22 +71,37 @@
 		$user_uuid = $_GET["user_uuid"];
 	}
 
+//require the user to be in the current domain unless the user_all permission
+	if (!empty($user_uuid) && !permission_exists('user_all')) {
+		$sql = "select user_uuid from v_users ";
+		$sql .= "where user_uuid = :user_uuid ";
+		$sql .= "and domain_uuid = :domain_uuid ";
+		$parameters['user_uuid'] = $user_uuid;
+		$parameters['domain_uuid'] = $domain_uuid;
+		$user_found = $database->select($sql, $parameters, 'column');
+		if (empty($user_found)) {
+			echo "access denied";
+			exit;
+		}
+		unset($sql, $parameters, $user_found);
+	}
+
 //get http post variables and set them to php variables
 	if (!empty($_REQUEST)) {
-		$user_setting_category = strtolower($_REQUEST["user_setting_category"] ?? '');
-		$user_setting_subcategory = strtolower($_POST["user_setting_subcategory"] ?? '');
-		$user_setting_name = strtolower($_POST["user_setting_name"] ?? '');
-		$user_setting_value = $_POST["user_setting_value"] ?? '';
-		$user_setting_order = $_POST["user_setting_order"] ?? '';
-		$user_setting_enabled = $_POST["user_setting_enabled"] ?? true;
-		$user_setting_description = $_POST["user_setting_description"] ?? '';
+		$user_setting_category = strtolower(is_string($_REQUEST["user_setting_category"] ?? null) ? $_REQUEST["user_setting_category"] : '');
+		$user_setting_subcategory = strtolower(is_string($_POST["user_setting_subcategory"] ?? null) ? $_POST["user_setting_subcategory"] : '');
+		$user_setting_name = strtolower(is_string($_POST["user_setting_name"] ?? null) ? $_POST["user_setting_name"] : '');
+		$user_setting_value = is_string($_POST["user_setting_value"] ?? null) ? $_POST["user_setting_value"] : '';
+		$user_setting_order = is_string($_POST["user_setting_order"] ?? null) ? $_POST["user_setting_order"] : '';
+		$user_setting_enabled = is_string($_POST["user_setting_enabled"] ?? null) ? $_POST["user_setting_enabled"] : true;
+		$user_setting_description = is_string($_POST["user_setting_description"] ?? null) ? $_POST["user_setting_description"] : '';
 	}
 
 if (!empty($_POST) && empty($_POST["persistformvar"])) {
 
 	$msg = '';
 	if ($action == "update") {
-		$user_setting_uuid = $_POST["user_setting_uuid"];
+		$user_setting_uuid = is_uuid($_POST["user_setting_uuid"] ?? '') ? $_POST["user_setting_uuid"] : '';
 	}
 
 	//validate the token
@@ -99,11 +114,14 @@ if (!empty($_POST) && empty($_POST["persistformvar"])) {
 
 	//check for all required/authorized data
 		if (empty($user_setting_category) || (!empty($allowed_categories) && is_array($allowed_categories) && sizeof($allowed_categories) > 0 && !in_array(strtolower($user_setting_category), $allowed_categories))) { $msg .= $text['message-required'].$text['label-category']."<br>\n"; }
+		if (!empty($user_setting_category) && !setting_category_allowed($user_setting_category)) { $msg .= $text['message-required'].$text['label-category']."<br>\n"; }
 		if (empty($user_setting_subcategory)) { $msg .= $text['message-required'].$text['label-subcategory']."<br>\n"; }
 		if (empty($user_setting_name)) { $msg .= $text['message-required'].$text['label-type']."<br>\n"; }
 		//if (empty($user_setting_value)) { $msg .= $text['message-required'].$text['label-value']."<br>\n"; }
 		if (empty($user_setting_order)) { $msg .= $text['message-required'].$text['label-order']."<br>\n"; }
 		if (empty($user_setting_enabled)) { $msg .= $text['message-required'].$text['label-enabled']."<br>\n"; }
+		//validate the time zone against the list of supported identifiers before it is written to the dialplan
+		if ($user_setting_category == "domain" && $user_setting_subcategory == "time_zone" && $user_setting_name == "name" && !empty($user_setting_value) && !in_array($user_setting_value, DateTimeZone::listIdentifiers(), true)) { $msg .= $text['message-required'].$text['label-value']."<br>\n"; }
 		//if (empty($user_setting_description)) { $msg .= $text['message-required'].$text['label-description']."<br>\n"; }
 		if (!empty($msg) && empty($_POST["persistformvar"])) {
 			require_once "resources/header.php";
@@ -185,6 +203,22 @@ if (!empty($_POST) && empty($_POST["persistformvar"])) {
 
 			//update the user setting
 				if ($action == "update" && permission_exists('user_setting_edit')) {
+					//verify the record belongs to the user and domain
+						$sql = "select user_setting_uuid from v_user_settings ";
+						$sql .= "where user_uuid = :user_uuid ";
+						$sql .= "and user_setting_uuid = :user_setting_uuid ";
+						if (!permission_exists('user_all')) {
+							$sql .= "and domain_uuid = :domain_uuid ";
+							$parameters['domain_uuid'] = $domain_uuid;
+						}
+						$parameters['user_uuid'] = $user_uuid;
+						$parameters['user_setting_uuid'] = $user_setting_uuid;
+						$row = $database->select($sql, $parameters, 'row');
+						if (empty($row)) {
+							echo "access denied";
+							exit;
+						}
+						unset($sql, $parameters, $row);
 					$array['user_settings'][0]['user_setting_uuid'] = $user_setting_uuid;
 				}
 
@@ -294,7 +328,7 @@ if (!empty($_POST) && empty($_POST["persistformvar"])) {
 				if ($action == "add") {
 					message::add($text['message-add']);
 				}
-				header("Location: /core/users/user_edit.php?id=".$user_uuid);
+				header("Location: /core/user_settings/user_settings.php?id=".$user_uuid);
 				return;
 		}
 }
@@ -306,17 +340,21 @@ if (!empty($_POST) && empty($_POST["persistformvar"])) {
 		$sql .= "from v_user_settings ";
 		$sql .= "where user_setting_uuid = :user_setting_uuid ";
 		$sql .= "and user_uuid = :user_uuid ";
+		if (!permission_exists('user_all')) {
+			$sql .= "and domain_uuid = :domain_uuid ";
+			$parameters['domain_uuid'] = $domain_uuid;
+		}
 		$parameters['user_setting_uuid'] = $user_setting_uuid;
 		$parameters['user_uuid'] = $user_uuid;
 		$row = $database->select($sql, $parameters, 'row');
 		if (is_array($row) && sizeof($row) != 0) {
-			$user_setting_category = $row["user_setting_category"];
-			$user_setting_subcategory = $row["user_setting_subcategory"];
-			$user_setting_name = $row["user_setting_name"];
-			$user_setting_value = $row["user_setting_value"];
-			$user_setting_order = $row["user_setting_order"];
-			$user_setting_enabled = $row["user_setting_enabled"];
-			$user_setting_description = $row["user_setting_description"];
+			$user_setting_category = $row["user_setting_category"] ?? '';
+			$user_setting_subcategory = $row["user_setting_subcategory"] ?? '';
+			$user_setting_name = $row["user_setting_name"] ?? '';
+			$user_setting_value = $row["user_setting_value"] ?? '';
+			$user_setting_order = $row["user_setting_order"] ?? '';
+			$user_setting_enabled = $row["user_setting_enabled"] ?? true;
+			$user_setting_description = $row["user_setting_description"] ?? '';
 		}
 		unset($sql, $parameters, $row);
 	}
@@ -374,12 +412,12 @@ if (!empty($_POST) && empty($_POST["persistformvar"])) {
 		echo "	<input type='text' class='formfld' name='user_setting_category' id='user_setting_category' maxlength='255' value=\"".escape($user_setting_category)."\">\n";
 	}
 	else {
-		echo "	<select class='formfld' name='user_setting_category' id='user_setting_category' onchange=\"$('#user_setting_subcategory').trigger('focus');\">\n";
+		echo "	<select class='formfld' name='user_setting_category' id='user_setting_category' onchange=\"document.getElementById('user_setting_subcategory').focus();\">\n";
 		echo "		<option value=''></option>\n";
 		if (is_array($allowed_categories) && sizeof($allowed_categories) > 0) {
 			foreach ($allowed_categories as $category) {
 				$selected = ($user_setting_category == $category) ? 'selected' : null;
-				echo "		<option value='".$category."' ".$selected.">".ucwords(str_replace('_',' ',$category))."</option>\n";
+				echo "		<option value='".escape($category)."' ".$selected.">".ucwords(str_replace('_',' ',escape($category)))."</option>\n";
 			}
 		}
 		echo "	</select>";
@@ -469,16 +507,16 @@ if (!empty($_POST) && empty($_POST["persistformvar"])) {
 		echo "		<option value=''></option>\n";
 		foreach ($_SESSION['app']['languages'] as $key => $value) {
 			if ($user_setting_value == $key) {
-				echo "		<option value='$value' selected='selected'>$value</option>\n";
+				echo "		<option value='".escape($value)."' selected='selected'>".escape($value)."</option>\n";
 			}
 			else {
-				echo "		<option value='$value'>$value</option>\n";
+				echo "		<option value='".escape($value)."'>".escape($value)."</option>\n";
 			}
 		}
 		echo "		</select>\n";
 	}
 	else if ($user_setting_category == "domain" && $user_setting_subcategory == "time_zone" && $user_setting_name == "name" ) {
-		echo "		<select class='formfld' id='user_setting_value' name='user_setting_value' style=''>\n";
+		echo "		<select class='formfld searchable_select' id='user_setting_value' name='user_setting_value' style=''>\n";
 		echo "		<option value=''></option>\n";
 		//$list = DateTimeZone::listAbbreviations();
 		$time_zone_identifiers = DateTimeZone::listIdentifiers();
@@ -491,7 +529,7 @@ if (!empty($_POST) && empty($_POST["persistformvar"])) {
 				if ($x > 0) {
 					echo "		</optgroup>\n";
 				}
-				echo "		<optgroup label='".$category."'>\n";
+				echo "		<optgroup label='".escape($category)."'>\n";
 			}
 			if (!empty($val)) {
 				$time_zone_offset = get_time_zone_offset($val)/3600;
@@ -508,10 +546,10 @@ if (!empty($_POST) && empty($_POST["persistformvar"])) {
 				}
 			}
 			if ($val == $user_setting_value) {
-				echo "			<option value='".$val."' selected='selected'>(UTC ".$time_zone_offset_hours.":".$time_zone_offset_minutes.") ".$val."</option>\n";
+				echo "			<option value='".escape($val)."' selected='selected'>(UTC ".escape($time_zone_offset_hours).":".escape($time_zone_offset_minutes).") ".escape($val)."</option>\n";
 			}
 			else {
-				echo "			<option value='".$val."'>(UTC ".escape($time_zone_offset_hours).":".escape($time_zone_offset_minutes).") ".$val."</option>\n";
+				echo "			<option value='".escape($val)."'>(UTC ".escape($time_zone_offset_hours).":".escape($time_zone_offset_minutes).") ".escape($val)."</option>\n";
 			}
 			$previous_category = $category;
 			$x++;
@@ -524,22 +562,16 @@ if (!empty($_POST) && empty($_POST["persistformvar"])) {
 		echo "    	<option value='12h' ".(($user_setting_value == "12h") ? "selected='selected'" : null).">".$text['label-12-hour']."</option>\n";
 		echo "	</select>\n";
 	}
-	else if ($user_setting_category == "domain" && $user_setting_subcategory == "setting_value_input_type" && $user_setting_name == "text" ) {
-		echo "	<select class='formfld' id='user_setting_value' name='user_setting_value'>\n";
-		echo "    	<option value='input'>Input</option>\n";
-		echo "    	<option value='textarea' ".($user_setting_value == "textarea" ? "selected='selected'" : null).">TextArea</option>\n";
-		echo "	</select>\n";
-	}
 	else if ($user_setting_subcategory == 'password' || (substr_count($user_setting_subcategory, '_password') > 0 && $user_setting_subcategory != 'input_text_font_password') || $user_setting_category == "login" && $user_setting_subcategory == "password_reset_key" && $user_setting_name == "text") {
 		echo "	<input class='formfld password' type='password' id='user_setting_value' name='user_setting_value' maxlength='255' onmouseover=\"this.type='text';\" onfocus=\"this.type='text';\" onmouseout=\"if (!$(this).is(':focus')) { this.type='password'; }\" onblur=\"this.type='password';\" value=\"".escape($user_setting_value)."\">\n";
 	}
-	else if ($user_setting_category == "theme" && substr_count($user_setting_subcategory, "_color") > 0 && ($user_setting_name == "text" || $user_setting_name == 'array')) {
-		echo "	<input type='text' class='formfld colorpicker' id='user_setting_value' name='user_setting_value' value=\"".$user_setting_value."\">\n";
+	else if ((substr_count($user_setting_subcategory, "_color") > 0 || str_starts_with($user_setting_value ?? '', "rgb") || str_starts_with($user_setting_value ?? '', "#")) && ($user_setting_name == "text" || $user_setting_name == 'array')) {
+		echo "	<input type='text' class='formfld colorpicker' id='user_setting_value' name='user_setting_value' value=\"".escape($user_setting_value)."\">\n";
 	}
 	else if ($user_setting_category == "theme" && substr_count($user_setting_subcategory, "_font") > 0 && $user_setting_name == "text") {
 		$user_setting_value = str_replace('"', "'", $user_setting_value);
 		if ($fonts = get_available_fonts('alpha')) {
-			echo "	<select class='formfld' id='sel_user_setting_value' onchange=\"if (this.selectedIndex == $('select#sel_user_setting_value option').length - 1) { $('#txt_user_setting_value').val('').fadeIn('fast'); $('#txt_user_setting_value').trigger('focus'); } else { $('#txt_user_setting_value').fadeOut('fast', function(){ $('#txt_user_setting_value').val($('#sel_user_setting_value').val()) }); } \">\n";
+			echo "	<select class='formfld' id='sel_user_setting_value' onchange=\"ui_helpers.setting_value_toggle(this, 'txt_user_setting_value');\">\n";
 			echo "		<option value=''></option>\n";
 			echo "		<optgroup label='".$text['label-web_fonts']."'>\n";
 			$option_found = false;
@@ -551,7 +583,7 @@ if (!empty($_POST) && empty($_POST["persistformvar"])) {
 				else {
 					unset($selected);
 				}
-				echo "		<option value='".$font."' ".$selected.">".$font."</option>\n";
+				echo "		<option value='".escape($font)."' ".$selected.">".escape($font)."</option>\n";
 			}
 			echo "		</optgroup>\n";
 			echo "		<option value='' disabled='disabled'></option>\n";
@@ -665,7 +697,7 @@ if (!empty($_POST) && empty($_POST["persistformvar"])) {
 		echo "	</select>\n";
 	}
 	elseif (is_json($user_setting_value)) {
-		echo "	<textarea class='formfld' style='width: 100%; height: 80px; font-family: courier, monospace; overflow: auto;' id='user_setting_value' name='user_setting_value' wrap='off'>".$user_setting_value."</textarea>\n";
+		echo "	<textarea class='formfld' style='width: 100%; height: 80px; font-family: courier, monospace; overflow: auto;' id='user_setting_value' name='user_setting_value' wrap='off'>".escape_textarea($user_setting_value)."</textarea>\n";
 	}
 	elseif ($user_setting_name == "boolean") {
 		echo "	<select class='formfld' id='user_setting_value' name='user_setting_value'>\n";
@@ -680,8 +712,16 @@ if (!empty($_POST) && empty($_POST["persistformvar"])) {
 		echo "	</select>\n";
 	}
 	else {
-		if (!empty($_SESSION['domain']['setting_value_input_type']) && $settings->get('domain', 'setting_value_input_type') == 'textarea') {
-			echo "	<textarea class='formfld' style='width: 185px; height: 80px;' id='user_setting_value' name='user_setting_value'>".($user_setting_value ?? '')."</textarea>\n";
+		if (strlen($user_setting_value) > 25) {
+			echo "	<textarea class='formfld' style='width: 185px; height: auto; max-height: 300px;' id='user_setting_value' name='user_setting_value'>".escape_textarea($user_setting_value ?? '')."</textarea>\n";
+
+			echo "	<script>\n";
+			echo "	document.addEventListener('DOMContentLoaded', () => {\n";
+			echo "		let textarea = document.getElementById('user_setting_value');\n";
+			echo "		textarea.style.height = 'auto';\n";
+			echo "		textarea.style.height = textarea.scrollHeight + 'px';\n";
+			echo "	});\n";
+			echo "	</script>\n";
 		}
 		else {
 			echo "	<input class='formfld' type='text' id='user_setting_value' name='user_setting_value' value=\"".escape($user_setting_value ?? '')."\">\n";
@@ -773,19 +813,8 @@ if (!empty($_POST) && empty($_POST["persistformvar"])) {
 	echo "</form>";
 
 	echo "<script>\n";
-	echo "	//hide/convert password fields then submit form\n";
-	echo "	function submit_form() {\n";
-	echo "		hide_password_fields();\n";
-	echo "		$('form#frm').submit();\n";
-	echo "	}\n";
-	echo "\n";
-	echo "	//define lowercase class\n";
-	echo "	$('.lowercase').on('blur',function(){ this.value = this.value.toLowerCase(); });";
-	echo "\n";
-	echo "	//show order if array\n";
-	echo "	$('#user_setting_name').on('keyup',function(){ \n";
-	echo "		(this.value.toLowerCase() == 'array') ? $('#tr_order').slideDown('fast') : $('#tr_order').slideUp('fast');\n";
-	echo "	});\n";
+	echo "	//initialize the setting form (shared helpers)\n";
+	echo "	ui_helpers.init_setting_form('user_setting_name');\n";
 	echo "</script>\n";
 
 //include the footer

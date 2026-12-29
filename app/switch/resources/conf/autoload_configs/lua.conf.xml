@@ -61,6 +61,7 @@
 
     <!-- Subscribe to events -->
     <!--<hook event="PHONE_FEATURE_SUBSCRIBE" subclass="" script="app.lua feature_event"/>-->
+    <hook event="CUSTOM" subclass="callcenter::info" script="app/call_center/resources/scripts/announce_break.lua"/>
 
     <!-- FusionPBX: Valet Parking Backwards Compatibility, forwards park+59xx presence events to park+*59xx -->
     <hook event="PRESENCE_IN" subclass="" script="park_compatibility.lua" />

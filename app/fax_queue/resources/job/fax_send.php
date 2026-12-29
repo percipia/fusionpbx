@@ -34,7 +34,7 @@
 	if (isset($_GET['debug'])) {
 		$debug = $_GET['debug'];
 	}
-	if (isset($_GET['file'])) {
+	if (isset($_GET['file']) && is_string($_GET['file'])) {
 		$file = $_GET['file'];
 	}
 
@@ -51,10 +51,9 @@
 	}
 
 //get the primary key
-	if (is_uuid($_GET['fax_queue_uuid'])) {
+	if (is_uuid($_GET['fax_queue_uuid'] ?? '')) {
 		$fax_queue_uuid = $_GET['fax_queue_uuid'];
-		$hostname = $_GET['hostname'];
-		$sleep_seconds = $_GET['sleep'];
+		$sleep_seconds = is_numeric($_GET['sleep'] ?? '') ? intval($_GET['sleep']) : 0;
 	}
 	else {
 		//invalid uuid
@@ -97,12 +96,13 @@
 
 		//check to see if the process id is valid
 		$pid = file_get_contents($file);
-		if (filter_var($pid, FILTER_VALIDATE_INT) === false) {
+		$pid = filter_var($pid, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE);
+		if ($pid === null || $pid < 1) {
 			return false;
 		}
 
-		//check if the process is running
-		exec('ps -p '.$pid, $output);
+		//check if the process is running the pid is an integer
+		exec('ps -p '.intval($pid), $output);
 		if (count($output) > 1) {
 			return true;
 		}
@@ -132,7 +132,7 @@
 
 //make sure the /var/run/fusionpbx directory exists
 	if (!file_exists('/var/run/fusionpbx')) {
-		$result = mkdir('/var/run/fusionpbx', 0777, true);
+		$result = mkdir('/var/run/fusionpbx', 0755, true);
 		if (!$result) {
 			die('Failed to create /var/run/fusionpbx');
 		}
@@ -141,7 +141,7 @@
 //create the process id file if the process doesn't exist
 	if (!$pid_exists) {
 		//remove the old pid file
-		if (file_exists($file)) {
+		if (file_exists($pid_file)) {
 			unlink($pid_file);
 		}
 
@@ -154,7 +154,7 @@
 	}
 
 //sleep used for debugging
-	if (isset($sleep_seconds)) {
+	if (!empty($sleep_seconds)) {
 		sleep($sleep_seconds);
 	}
 
@@ -168,7 +168,8 @@
 	if (!empty($row)) {
 		$fax_queue_uuid = $row['fax_queue_uuid'];
 		$domain_uuid = $row['domain_uuid'];
-		$domain_name = $row['domain_name'];
+		//remove single quotes, the domain name is embedded in the event socket command
+		$domain_name = escape_quote($row['domain_name']);
 		$fax_uuid = $row['fax_uuid'];
 		$origination_uuid = $row['origination_uuid'];
 		$fax_log_uuid = $row['fax_log_uuid'];
@@ -186,6 +187,7 @@
 		$fax_accountcode = $row["fax_accountcode"];
 		$fax_command = $row["fax_command"];
 		$fax_toll_allow = $row["fax_toll_allow"];
+		$fax_retry_date = $row["fax_retry_date"];
 	} else {
 		// Notify user using the system logs
 		syslog(E_WARNING, "Fax Send: UUID {$fax_queue_uuid} not found in fax queue");
@@ -194,6 +196,11 @@
 		exit(1);
 	}
 	unset($parameters);
+
+//exit if the last call for this fax is still sending, the hangup hook will update the status
+	if (is_uuid($origination_uuid) && trim(event_socket::api('uuid_exists '.$origination_uuid)) == 'true') {
+		exit;
+	}
 
 //get the settings object
 	$settings = new settings(['database' => $database, 'domain_uuid' => $domain_uuid]);
@@ -211,8 +218,8 @@
 //prepare the variables to send the fax
 	$retry_limit = $settings->get('fax_queue','retry_limit');
 
-//prepare the fax retry count
-	if (!isset($fax_retry_count)) {
+//prepare the fax retry count, a fax that has not been attempted yet (no retry date) starts at 0
+	if (!isset($fax_retry_count) || empty($fax_retry_date)) {
 		$fax_retry_count = 0;
 	}
 	else {
@@ -301,10 +308,17 @@
 		//extract fax_dtmf from the fax number
 			fax_split_dtmf($fax_number, $fax_dtmf);
 
+		//remove characters that would break out of the FreeSWITCH command, these values are used unquoted in the channel variables and bridge (a line feed is sent as an additional command)
+			$fax_number = preg_replace('/[^0-9A-Za-z*#+._@-]/', '', (string) ($fax_number ?? ''));
+			$fax_caller_id_number = preg_replace('/[^0-9A-Za-z*#+._@-]/', '', (string) ($fax_caller_id_number ?? ''));
+
 		//get the fax toll allow
 			if (!empty($fax_toll_allow)) {
 				$channel_variables["toll_allow"] = $fax_toll_allow;
 			}
+
+		//initialize the route array used to build the fax uri
+			$route_array = [];
 
 		//check to see if the destination number is local
 			$local_destination = false;
@@ -352,8 +366,10 @@
 				$channel_variables["toll_allow"] = $fax_toll_allow;
 			}
 
-		//get the outbound route array
-			$route_array = outbound_route_to_bridge($domain_uuid, $fax_prefix . $fax_number, $channel_variables);
+		//get the outbound route array, unless the fax is staying local
+			if (!$local_destination) {
+				$route_array = outbound_route_to_bridge($domain_uuid, $fax_prefix . $fax_number, $channel_variables);
+			}
 
 		//prepare the fax_uri
 			if (empty($route_array)) {
@@ -397,17 +413,19 @@
 				}
 			}
 
+		//remove quotes, backslashes and line feeds from the bridge (a line feed is sent as an additional command)
+			$fax_uri = str_replace(["'", "\\", "\r", "\n"], '', (string) ($fax_uri ?? ''));
+
 		//set the origination uuid
 			$origination_uuid = uuid();
 
 		//build a list of fax variables
 			$dial_string = $common_variables;
 			$dial_string .= $fax_options.",";
-			$dial_string .= "origination_uuid="    . $origination_uuid . ",";
 			$dial_string .= "fax_uuid="            . $fax_uuid . ",";
 			$dial_string .= "fax_queue_uuid="      . $fax_queue_uuid . ",";
-			$dial_string .= "mailto_address='"     . $fax_email_address . "',";
-			$dial_string .= "mailfrom_address='"   . $email_from . "',";
+			$dial_string .= "mailto_address='"     . escape_quote($fax_email_address) . "',";
+			$dial_string .= "mailfrom_address='"   . escape_quote($email_from) . "',";
 			$dial_string .= "fax_retry_attempts="  . $fax_retry_count . ",";
 			$dial_string .= "fax_retry_limit="     . $retry_limit . ",";
 			$dial_string .= "fax_recipient='"      . escape_quote($fax_recipient) . "',";
@@ -419,13 +437,33 @@
 
 		//connect to event socket and send the command
 			if ($fax_status != 'failed' && file_exists($fax_file)) {
-				//send the fax and try another route if the fax fails
-				$fax_command  = "originate {" . $dial_string . ",fax_uri=".$fax_uri."}" . $fax_uri." &txfax('".$fax_file."')";
+				//originate uses [] for per-leg vars. {} in a leg is read as a channel type.
+				//origination_uuid is only on the first leg so a later leg can create a session.
+				$legs = explode('|', (string) $fax_uri);
+				foreach ($legs as $leg_index => $leg) {
+					$leg_vars = '';
+					$leg_target = $leg;
+					if (preg_match('/^\{([^{}]*)\}(.*)$/', $leg, $leg_match)) {
+						$leg_vars = $leg_match[1];
+						$leg_target = $leg_match[2];
+					}
+					if ($leg_index === 0) {
+						$leg_vars = ($leg_vars === '') ? 'origination_uuid='.$origination_uuid : 'origination_uuid='.$origination_uuid.','.$leg_vars;
+					}
+					$legs[$leg_index] = ($leg_vars !== '') ? '['.$leg_vars.']'.$leg_target : $leg_target;
+				}
+				$fax_uri = implode('|', $legs);
+				$fax_command  = "originate {" . $dial_string . "}" . $fax_uri." &txfax('".escape_quote($fax_file)."')";
 				$fax_response = event_socket::api($fax_command);
 				$response = str_replace("\n", "", $fax_response);
 				$response = trim(str_replace("+OK", "", $response));
 				if (is_uuid($response)) {
-					//originate command accepted
+					//The returned UUID is the leg that answered. After failover that is
+					//not the first-leg origination_uuid. Persist it before this process
+					//exits so a later run can see the live channel with uuid_exists.
+					//api_hangup_hook runs at hangup, which is after that window, and a
+					//failed earlier leg would overwrite the row with a dead UUID.
+					$origination_uuid = $response;
 					$uuid = $response;
 					echo "uuid: ".$uuid."\n";
 				}
@@ -616,6 +654,7 @@
 				$email_body = str_replace('${fax_date}', date('Y-m-d H:i:s', $fax_epoch), $email_body);
 				$email_body = str_replace('${fax_duration}', $fax_duration, $email_body);
 				$email_body = str_replace('${fax_duration_formatted}', $fax_duration_formatted, $email_body);
+				$email_body = str_replace('${fax_retry_date}', $fax_retry_date, $email_body);
 
 				//send the email
 				if (isset($fax_email_address) && !empty($fax_email_address)) {

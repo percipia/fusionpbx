@@ -48,6 +48,11 @@
 		$voicemail_greeting_uuid = $data[1];
 		unset($data);
 
+		//validate the voicemail id and greeting uuid before using them to build file system paths
+		if (!is_numeric($voicemail_id) || !is_uuid($voicemail_greeting_uuid)) {
+			exit;
+		}
+
 		//get currently selected greeting
 		$sql = "select greeting_id from v_voicemails ";
 		$sql .= "where domain_uuid = :domain_uuid ";
@@ -60,16 +65,19 @@
 		//define greeting directory
 		$greeting_dir = $settings->get('switch', 'voicemail').'/default/'.$_SESSION['domains'][$_SESSION['domain_uuid']]['domain_name'].'/'.$voicemail_id;
 
-		//get voicemail greeting details from db
+		//get voicemail greeting details from db, restrict the results to the current voicemail box
 		$sql = "select greeting_filename, greeting_base64, greeting_id ";
 		$sql .= "from v_voicemail_greetings ";
 		$sql .= "where domain_uuid = :domain_uuid ";
+		$sql .= "and voicemail_id = :voicemail_id ";
 		$sql .= "and voicemail_greeting_uuid = :voicemail_greeting_uuid ";
 		$parameters['domain_uuid'] = $_SESSION['domain_uuid'];
+		$parameters['voicemail_id'] = $voicemail_id;
 		$parameters['voicemail_greeting_uuid'] = $voicemail_greeting_uuid;
 		$row = $database->select($sql, $parameters, 'row');
 		if (!empty($row) && is_array($row) && @sizeof($row) != 0) {
-			$greeting_filename = $row['greeting_filename'];
+			//the stored file name is used to build a file system path, remove any path components
+			$greeting_filename = basename((string)$row['greeting_filename']);
 			$greeting_id = $row['greeting_id'];
 			if (!empty($settings->get('voicemail', 'storage_type')) && $settings->get('voicemail', 'storage_type') == 'base64' && !empty($row['greeting_base64'])) {
 				$greeting_decoded = base64_decode($row['greeting_base64']);
@@ -79,13 +87,15 @@
 		unset($sql, $greeting_decoded);
 
 		//define full audio file path
-		$full_file_path = $greeting_dir.'/'.$greeting_filename;
+		$full_file_path = isset($greeting_filename) && $greeting_filename !== '' ? $greeting_dir.'/'.$greeting_filename : '';
 
 		//stream waveform file
-		if (file_exists($full_file_path)) {
+		if (!empty($full_file_path) && is_file($full_file_path)) {
 
-			//temporary waveform image filename
-			$temp_filename = 'waveform_'.$_GET['id'].'_'.rand(0000,9999).'.png';
+			//temporary waveform image filename, outside the document root and with an
+			//unguessable suffix so that it cannot be pre-created or fetched by others
+			$waveform_id = preg_replace('#[^A-Za-z0-9]#', '', $_GET['id']);
+			$temp_filename = sys_get_temp_dir().'/waveform_'.$waveform_id.'_'.bin2hex(random_bytes(8)).'.png';
 
 			//create temporary waveform image, if doesn't exist
 			if (file_exists($greeting_dir.'/'.$temp_filename)) {
@@ -116,7 +126,7 @@
 				header("Content-Type: application/download");
 				header("Content-Description: File Transfer");
 				header("Content-Type: image/png");
-				header('Content-Disposition: attachment; filename="'.$temp_filename.'"');
+				header('Content-Disposition: attachment; filename="'.addcslashes(basename($temp_filename), "\"\\").'"');
 				header("Cache-Control: no-cache, must-revalidate"); // HTTP/1.1
 				header("Expires: Sat, 26 Jul 1997 05:00:00 GMT"); // Date in the past
 				header("Content-Length: ".filesize($greeting_dir.'/'.$temp_filename));

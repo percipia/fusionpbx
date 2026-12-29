@@ -49,19 +49,31 @@
 --check if windows
 	local IS_WINDOWS = (package.config:sub(1,1) == '\\')
 
---define function quote
-	local function quote(s)
-		local q = IS_WINDOWS and '"' or "'"
-		if s:find('%s') or s:find(q, nil, true) then
-			s = q .. s:gsub(q, q..q) .. q
+--safely quote a value for use in a shell command to prevent command injection.
+--the value is ALWAYS quoted so that shell metacharacters ($ ; | & < > ( ) backtick)
+--are never interpreted, regardless of whether the value contains whitespace. this is
+--safe for multi-lingual (UTF-8) values because bytes >= 0x80 are literal inside quotes;
+--the only byte that is special is the quote character itself, which is escaped below.
+	local function shell_quote(s)
+		if (s == nil) then return (IS_WINDOWS and '""' or "''") end
+		s = tostring(s)
+		--strip NUL bytes; they are never valid in these values and could truncate the command
+		s = s:gsub('\0', '')
+		if (IS_WINDOWS) then
+			local escaped = s:gsub('"', '""')
+			return '"' .. escaped .. '"'
+		else
+			local escaped = s:gsub("'", "'\\''")
+			return "'" .. escaped .. "'"
 		end
-		return s
 	end
 
---escape shell arguments to prevent command injection
-	local function shell_esc(x)
-		return (x:gsub('\\', '\\\\')
-			:gsub('\'', '\\\''))
+--nil-safe: convert a value to a string for console logging (returns "nil" for nil)
+	local function log_str(value)
+		if (value == nil) then
+			return "nil"
+		end
+		return tostring(value)
 	end
 
 --set channel variables to lua variables
@@ -71,7 +83,7 @@
 --get the domain_uuid using the domain name required for multi-tenant
 	if (domain_name ~= nil) then
 		sql = "SELECT domain_uuid FROM v_domains ";
-		sql = sql .. "WHERE domain_name = :domain_name ";
+		sql = sql .. "WHERE lower(domain_name) = lower(:domain_name) ";
 		dbh:query(sql, {domain_name = domain_name}, function(rows)
 			domain_uuid = rows["domain_uuid"];
 		end);
@@ -168,6 +180,9 @@
 --set default values
 	if (not fax_success) then
 		fax_success = "0";
+	end
+	if (not fax_result_code) then
+		fax_result_code = "0";
 	end
 	if (hangup_cause_q850 == "17") then
 		fax_success = "0";
@@ -437,27 +452,21 @@
 	end
 
 --send the selected variables to the console
-	if (fax_success ~= nil) then
-		freeswitch.consoleLog("INFO","fax_success: '" .. fax_success .. "'\n");
-	end
-	freeswitch.consoleLog("INFO","domain_uuid: '" .. domain_uuid .. "'\n");
-	freeswitch.consoleLog("INFO","domain_name: '" .. domain_name .. "'\n");
-	freeswitch.consoleLog("INFO","fax_uuid: '" .. fax_uuid .. "'\n");
-	freeswitch.consoleLog("INFO","fax_extension: '" .. fax_extension .. "'\n");
-	freeswitch.consoleLog("INFO","fax_result_text: '" .. fax_result_text .. "'\n");
-	freeswitch.consoleLog("INFO","fax_file: '" .. fax_file .. "'\n");
-	freeswitch.consoleLog("INFO","uuid: '" .. uuid .. "'\n");
+	freeswitch.consoleLog("INFO","fax_success: '" .. log_str(fax_success) .. "'\n");
+	freeswitch.consoleLog("INFO","domain_uuid: '" .. log_str(domain_uuid) .. "'\n");
+	freeswitch.consoleLog("INFO","domain_name: '" .. log_str(domain_name) .. "'\n");
+	freeswitch.consoleLog("INFO","fax_uuid: '" .. log_str(fax_uuid) .. "'\n");
+	freeswitch.consoleLog("INFO","fax_extension: '" .. log_str(fax_extension) .. "'\n");
+	freeswitch.consoleLog("INFO","fax_result_text: '" .. log_str(fax_result_text) .. "'\n");
+	freeswitch.consoleLog("INFO","fax_file: '" .. log_str(fax_file) .. "'\n");
+	freeswitch.consoleLog("INFO","uuid: '" .. log_str(uuid) .. "'\n");
 	--freeswitch.consoleLog("INFO","fax_ecm_used: '" .. fax_ecm_used .. "'\n");
-	freeswitch.consoleLog("INFO","fax_uri: '" .. fax_uri.. "'\n");
-	if (caller_id_name ~= nil) then
-		freeswitch.consoleLog("INFO","caller_id_name: " .. fax_caller_id_name .. "\n");
-	end
-	if (caller_id_number ~= nil) then
-		freeswitch.consoleLog("INFO","caller_id_number: " .. fax_caller_id_number .. "\n");
-	end
-	freeswitch.consoleLog("INFO","fax_recipient: " .. fax_recipient .. "\n");
-	freeswitch.consoleLog("INFO","fax_destination: " .. sip_to_user .. "\n");
-	freeswitch.consoleLog("INFO","fax_result_code: ".. fax_result_code .."\n");
+	freeswitch.consoleLog("INFO","fax_uri: '" .. log_str(fax_uri).. "'\n");
+	freeswitch.consoleLog("INFO","caller_id_name: " .. log_str(fax_caller_id_name) .. "\n");
+	freeswitch.consoleLog("INFO","caller_id_number: " .. log_str(fax_caller_id_number) .. "\n");
+	freeswitch.consoleLog("INFO","fax_recipient: " .. log_str(fax_recipient) .. "\n");
+	freeswitch.consoleLog("INFO","fax_destination: " .. log_str(sip_to_user) .. "\n");
+	freeswitch.consoleLog("INFO","fax_result_code: ".. log_str(fax_result_code) .."\n");
 	--freeswitch.consoleLog("INFO","mailfrom_address: ".. from_address .."\n");
 	--freeswitch.consoleLog("INFO","mailto_address: ".. email_address .."\n");
-	freeswitch.consoleLog("INFO","hangup_cause_q850: '" .. hangup_cause_q850 .. "'\n");
+	freeswitch.consoleLog("INFO","hangup_cause_q850: '" .. log_str(hangup_cause_q850) .. "'\n");

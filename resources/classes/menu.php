@@ -17,7 +17,7 @@
 
 	The Initial Developer of the Original Code is
 	Mark J Crane <markjcrane@fusionpbx.com>
-	Copyright (C) 2010 - 2023
+	Copyright (C) 2010 - 2026
 	All Rights Reserved.
 
 	Contributor(s):
@@ -634,15 +634,15 @@ class menu {
 					$menu_html = "<ul class='menu_main'>\n";
 					$menu_html .= "<li>\n";
 					if (empty($this->username)) {
-						$menu_html .= "<a $menu_tags style='padding: 0px 0px; border-style: none; background: none;'><h2 align='center' style=''>" . $menu_item_title . "</h2></a>\n";
+						$menu_html .= "<a $menu_tags style='padding: 0px 0px; border-style: none; background: none;'><h2 align='center' style=''>" . escape($menu_item_title) . "</h2></a>\n";
 					} else {
 						if ($menu_item_link == "/login.php" || $menu_item_link == "/users/signup.php") {
 							//hide login and sign-up when the user is logged in
 						} else {
 							if (empty($menu_item_link)) {
-								$menu_html .= "<h2 align='center' style=''>" . $menu_item_title . "</h2>\n";
+								$menu_html .= "<h2 align='center' style=''>" . escape($menu_item_title) . "</h2>\n";
 							} else {
-								$menu_html .= "<a " . $menu_tags . " style='padding: 0px 0px; border-style: none; background: none;'><h2 align='center' style=''>" . $menu_item_title . "</h2></a>\n";
+								$menu_html .= "<a " . $menu_tags . " style='padding: 0px 0px; border-style: none; background: none;'><h2 align='center' style=''>" . escape($menu_item_title) . "</h2></a>\n";
 							}
 						}
 					}
@@ -781,7 +781,7 @@ class menu {
 			$sql .= ") ";
 		}
 		$sql .= ") ";
-		$sql .= "order by l.menu_item_title, i.menu_item_order asc ";
+		$sql .= "order by i.menu_item_order, l.menu_item_title asc ";
 		$parameters['menu_language'] = $this->settings->get('domain', 'language', 'en-us');
 		$parameters['menu_uuid'] = $this->menu_uuid;
 		$parameters['menu_item_parent_uuid'] = $menu_item_uuid;
@@ -881,11 +881,11 @@ class menu {
 				}
 
 				if (strlen($str_child_menu) > 1) {
-					$submenu_html .= "<a " . $menu_tags . ">" . $menu_item_title . "</a>";
+					$submenu_html .= "<a " . $menu_tags . ">" . escape($menu_item_title) . "</a>";
 					$submenu_html .= $str_child_menu;
 					unset($str_child_menu);
 				} else {
-					$submenu_html .= "<a " . $menu_tags . ">" . $menu_item_title . "</a>";
+					$submenu_html .= "<a " . $menu_tags . ">" . escape($menu_item_title) . "</a>";
 				}
 				$submenu_html .= "</li>\n";
 			}
@@ -1158,6 +1158,45 @@ class menu {
 	}
 
 	/**
+	* Render permission-filtered nested menu entries for either menu orientation.
+	* Linked group parents retain their destination inside the expanded group.
+	*/
+	private function menu_nested_item(array $item, bool $vertical = false) {
+		$title = escape($item['menu_language_title'] ?? $item['menu_item_title'] ?? '');
+		$link = $item['menu_item_link'] ?? '';
+		$category = $item['menu_item_category'] ?? 'internal';
+		if ($category === 'email' && $link !== '' && stripos($link, 'mailto:') !== 0) {
+			$link = 'mailto:' . $link;
+		}
+		$target = $category === 'external' ? " target='_blank' rel='noopener noreferrer'" : '';
+		$icon = '';
+		if ($this->settings->get('theme', 'menu_sub_icons', true) !== false
+			&& strpos($item['menu_item_icon'] ?? '', 'fa-') === 0) {
+			$icon = "<span aria-hidden='true' class='" . escape($item['menu_item_icon']) . " fa-fw'";
+			if (!empty($item['menu_item_icon_color'])) {
+				$icon .= " style='color:" . escape($item['menu_item_icon_color']) . "'";
+			}
+			$icon .= "></span>";
+		}
+		$class = $vertical ? 'menu_side_item_sub' : 'nav-link';
+		$label = "<span class='menu-nested-label'>" . $title . "</span>" . $icon;
+		$anchor = "<a class='" . $class . "' href='" . escape($link === '' ? '#' : $link) . "'" . $target . ">" . $label . "</a>";
+		$children = $item['menu_items'] ?? [];
+		if (!$children) {
+			return "<li class='nav-item menu-nested-item'>" . $anchor . "</li>\n";
+		}
+		$html = "<li class='nav-item menu-nested-item'><details class='menu-nested-group' onclick='event.stopPropagation();'>";
+		$html .= "<summary class='" . $class . "'>" . $label . "</summary><ul class='menu-nested-list'>";
+		if ($link !== '') {
+			$html .= "<li class='nav-item menu-nested-parent-link'>" . $anchor . "</li>";
+		}
+		foreach ($children as $child) {
+			$html .= $this->menu_nested_item($child, $vertical);
+		}
+		return $html . "</ul></details></li>\n";
+	}
+	
+	/**
 	 * build the fixed, static or inline horizontal menu html
 	 *
 	 * @param array $menu_array Associative array of menu items
@@ -1230,7 +1269,7 @@ class menu {
 
 		$html .= "		</div>\n";
 
-		$html .= "		<button type='button' class='navbar-toggler' data-toggle='collapse' data-target='#main_navbar' aria-expanded='false' aria-controls='main_navbar' aria-label='Toggle Menu' onclick=\"$('#body_header_user_menu').fadeOut(200);\">\n";
+		$html .= "		<button type='button' class='navbar-toggler' data-toggle='collapse' data-target='#main_navbar' aria-expanded='false' aria-controls='main_navbar' aria-label='Toggle Menu' onclick=\"ui_effects.fade_out('body_header_user_menu', 200);\">\n";
 		$html .= "			<span class='fa-solid fa-bars'></span>\n";
 		$html .= "		</button>\n";
 
@@ -1244,7 +1283,7 @@ class menu {
 				$submenu = false;
 				if (!empty($menu_parent['menu_items']) && sizeof($menu_parent['menu_items']) > 0) {
 					$mod_li = "nav-item dropdown ";
-					$mod_a_1 = "data-toggle='dropdown' ";
+					$mod_a_1 = "data-toggle='dropdown' aria-expanded='false' ";
 					$submenu = true;
 				}
 				$mod_a_2 = (!empty($menu_parent['menu_item_link']) && !$submenu) ? $menu_parent['menu_item_link'] : '#';
@@ -1255,18 +1294,24 @@ class menu {
 					} else {
 						$menu_main_icon = null;
 					}
-					$menu_main_item = "<span class='d-sm-none d-md-none d-lg-inline' style='margin-left: 5px;'>" . $menu_parent['menu_language_title'] . "</span>\n";
+					$menu_main_item = "<span class='d-sm-none d-md-none d-lg-inline' style='margin-left: 5px;'>" . escape($menu_parent['menu_language_title']) . "</span>\n";
 				} else {
-					$menu_main_item = $menu_parent['menu_language_title'];
+					$menu_main_item = escape($menu_parent['menu_language_title']);
 				}
 				$html .= "				<li class='" . $mod_li . "'>\n";
-				$html .= "					<a class='nav-link' " . $mod_a_1 . " href='" . $mod_a_2 . "' " . $mod_a_3 . ">\n";
+				$html .= "					<a class='nav-link' " . $mod_a_1 . " href='" . $mod_a_2 . "' " . $mod_a_3 . " aria-label=\"" . escape($menu_parent['menu_language_title']) . "\">\n";
 				$html .= "						" . $menu_main_icon . $menu_main_item;
 				$html .= "					</a>\n";
 				if ($submenu) {
 					$columns = @sizeof($menu_parent['menu_items']) > 20 ? 2 : 1;
 					$column_current = 1;
-					$mod_ul = $columns > 1 ? 'multi-column' : null;
+					$mod_ul = $columns > 1 ? 'multi-column' : '';
+					foreach ($menu_parent['menu_items'] as $candidate) {
+						if (!empty($candidate['menu_items'])) {
+							$mod_ul .= ' menu-has-nested';
+							break;
+						}
+					}
 					$html .= "					<ul class='dropdown-menu " . $mod_ul . "'>\n";
 					if ($columns > 1) {
 						$html .= "						<div class='row'>\n";
@@ -1274,6 +1319,10 @@ class menu {
 						$html .= "								<ul class='multi-column-dropdown'>\n";
 					}
 					foreach ($menu_parent['menu_items'] as $index_sub => $menu_sub) {
+						// A grouping item needs its children rendered at the third level.
+						if (!empty($menu_sub['menu_items'])) {
+							$html .= $this->menu_nested_item($menu_sub);
+						} else {
 						$mod_a_2 = $menu_sub['menu_item_link'];
 						if ($mod_a_2 == '') {
 							$mod_a_2 = '#';
@@ -1288,6 +1337,7 @@ class menu {
 							}
 						}
 						$html .= "						<li class='nav-item'><a class='nav-link' href='" . $mod_a_2 . "' " . $mod_a_3 . " onclick='event.stopPropagation();'>" . ($this->settings->get('theme', 'menu_sub_icons', true) != false ? "<span class='fa-solid fa-minus d-inline-block d-sm-none float-left' style='margin: 4px 10px 0 25px;'></span>" : '') . escape($menu_sub['menu_language_title']) . $menu_sub_icon . "</a></li>\n";
+							}
 						if ($columns > 1 && $column_current == 1 && ($index_sub + 1) > (ceil(@sizeof($menu_parent['menu_items']) / 2) - 1)) {
 							$html .= "								</ul>\n";
 							$html .= "							</div>\n";
@@ -1324,8 +1374,8 @@ class menu {
 				$user_graphic = "<span style=\"display: inline-block; vertical-align: middle; width: 15px; height: 15px; border-radius: 50%; margin-top: -2px; background-image: url('" . PROJECT_PATH . "/core/contacts/contact_attachment.php?id=" . $_SESSION['user']['contact_image'] . "&action=download&sid=" . session_id() . "'); background-repeat: no-repeat; background-size: cover; background-position: center;\"></span>";
 			}
 			$html .= "		<li class='nav-item' style='anchor-name: --user-menu;'>\n";
-			$html .= "			<a class='nav-link header_user d-block d-sm-none' href='show:usermenu' title=\"" . $this->username . "\" style='border-top: 1px solid " . ($this->settings->get('theme', 'menu_sub_background_color') ?? 'rgba(0,0,0,0.90)') . "' data-toggle='collapse' data-target='#main_navbar' onclick=\"event.preventDefault(); $('#body_header_user_menu').toggleFadeSlide();\">" . ($user_graphic ?? null) . "<span style='margin-left: 7px;'>" . escape($this->username) . "</span></a>";
-			$html .= "			<a class='nav-link header_user d-none d-sm-block' href='show:usermenu' title=\"" . $this->username . "\" onclick=\"event.preventDefault(); $('#body_header_user_menu').toggleFadeSlide();\">" . ($user_graphic ?? null) . "<span class='d-none d-md-inline' style='margin-left: 7px;'>" . escape($this->username) . "</span></a>";
+			$html .= "			<a class='nav-link header_user d-block d-sm-none' href='show:usermenu' title=\"" . escape($this->username) . "\" style='border-top: 1px solid " . ($this->settings->get('theme', 'menu_sub_background_color') ?? 'rgba(0,0,0,0.90)') . "' data-toggle='collapse' data-target='#main_navbar' onclick=\"event.preventDefault(); ui_effects.toggle('body_header_user_menu', 200);\">" . ($user_graphic ?? null) . "<span style='margin-left: 7px;'>" . escape($this->username) . "</span></a>";
+			$html .= "			<a class='nav-link header_user d-none d-sm-block' href='show:usermenu' title=\"" . escape($this->username) . "\" onclick=\"event.preventDefault(); ui_effects.toggle('body_header_user_menu', 200);\">" . ($user_graphic ?? null) . "<span class='d-none d-md-inline' style='margin-left: 7px;'>" . escape($this->username) . "</span></a>";
 			$html .= "		</li>\n";
 		}
 
@@ -1353,6 +1403,8 @@ class menu {
 		//styles below are defined here to prevent caching (following a permission change, etc)
 		$html .= "		<style>\n";
 		$html .= "		div#body_header_user_menu {\n";
+		$html .= "				top: 58px;\n";
+		$html .= "				right: 10px;\n";
 		$html .= "				position-anchor: --user-menu;\n";
 		$html .= "				top: calc(anchor(bottom) - 8px);\n";
 		$html .= "				right: calc(anchor(right) - 12px);\n";
@@ -1446,19 +1498,23 @@ class menu {
 		if (!empty($menu_array)) {
 			foreach ($menu_array as $menu_item_main) {
 				$menu_target = ($menu_item_main['menu_item_category'] == 'external') ? '_blank' : '';
-				$html .= "	<a class='menu_side_item_main' " . (!empty($menu_item_main['menu_item_link']) ? "href='" . $menu_item_main['menu_item_link'] . "' target='" . $menu_target . "'" : "onclick=\"menu_side_expand(); menu_side_item_toggle('" . $menu_item_main['menu_item_uuid'] . "');\"") . " title=\"" . $menu_item_main['menu_language_title'] . "\">";
+				$html .= "	<a class='menu_side_item_main' " . (!empty($menu_item_main['menu_item_link']) ? "href='" . $menu_item_main['menu_item_link'] . "' target='" . $menu_target . "'" : "href='#' aria-expanded='false' aria-controls='sub_" . $menu_item_main['menu_item_uuid'] . "' onclick=\"event.preventDefault(); menu_side_expand(); menu_side_item_toggle('" . $menu_item_main['menu_item_uuid'] . "');\"") . " title=\"" . escape($menu_item_main['menu_language_title']) . "\">";
 				if (is_array($menu_item_main['menu_items']) && sizeof($menu_item_main['menu_items']) != 0 && $this->settings->get('theme', 'menu_side_item_main_sub_icons', true) === true) {
-					$html .= "	<div class='menu_side_item_main_sub_icons' style='float: right; margin-right: -1px; " . ($menu_side_state != 'expanded' ? "display: none;" : null) . "'><i id='sub_arrow_" . $menu_item_main['menu_item_uuid'] . "' class='sub_arrows " . $this->settings->get('theme', 'menu_side_item_main_sub_icon_expand', 'fa-solid fa-chevron-down') . " fa-xs'></i></div>\n";
+					$html .= "	<div class='menu_side_item_main_sub_icons' style='float: right; margin-right: -1px; " . ($menu_side_state != 'expanded' ? "display: none;" : null) . "'><i aria-hidden='true' id='sub_arrow_" . $menu_item_main['menu_item_uuid'] . "' class='sub_arrows " . $this->settings->get('theme', 'menu_side_item_main_sub_icon_expand', 'fa-solid fa-chevron-down') . " fa-xs'></i></div>\n";
 				}
 				if (!empty($menu_item_main['menu_item_icon']) && substr($menu_item_main['menu_item_icon'], 0, 3) == 'fa-') { // font awesome icon
-					$html .= "<i class='menu_side_item_icon " . $menu_item_main['menu_item_icon'] . " fa-fw' style='z-index: 99800; margin-right: 8px; " . (!empty($menu_item_main['menu_item_icon_color']) ? "color: " . $menu_item_main['menu_item_icon_color'] . " !important;" : null) . "'></i>";
+					$html .= "<i aria-hidden='true' class='menu_side_item_icon " . $menu_item_main['menu_item_icon'] . " fa-fw' style='z-index: 99800; margin-right: 8px; " . (!empty($menu_item_main['menu_item_icon_color']) ? "color: " . $menu_item_main['menu_item_icon_color'] . " !important;" : null) . "'></i>";
 				}
-				$html .= "<span class='menu_side_item_title' style='" . ($menu_side_state != 'expanded' ? "display: none;" : null) . "'>" . $menu_item_main['menu_language_title'] . "</span>";
+				$html .= "<span class='menu_side_item_title' style='" . ($menu_side_state != 'expanded' ? "display: none;" : null) . "'>" . escape($menu_item_main['menu_language_title']) . "</span>";
 				$html .= "</a>\n";
 				//sub menu items
 				if (is_array($menu_item_main['menu_items']) && sizeof($menu_item_main['menu_items']) != 0) {
 					$html .= "	<div id='sub_" . $menu_item_main['menu_item_uuid'] . "' class='menu_side_sub' style='display: none;'>\n";
 					foreach ($menu_item_main['menu_items'] as $menu_item_sub) {
+						if (!empty($menu_item_sub['menu_items'])) {
+							$html .= "<ul class='menu-nested-root'>" . $this->menu_nested_item($menu_item_sub, true) . "</ul>";
+							continue;
+						}
 						$menu_sub_icon = null;
 						if ($this->settings->get('theme', 'menu_sub_icons', true) !== false) {
 							if (!empty($menu_item_sub['menu_item_icon']) && substr($menu_item_sub['menu_item_icon'], 0, 3) == 'fa-') { // font awesome icon
@@ -1468,7 +1524,7 @@ class menu {
 							}
 						}
 						$html .= "		<a class='menu_side_item_sub' " . ($menu_item_sub['menu_item_category'] == 'external' ? "target='_blank'" : null) . " href='" . $menu_item_sub['menu_item_link'] . "'>";
-						$html .= "<span class='menu_side_item_title' style='" . ($menu_side_state != 'expanded' ? "display: none;" : null) . "'>" . $menu_item_sub['menu_language_title'] . "</span>";
+						$html .= "<span class='menu_side_item_title' style='" . ($menu_side_state != 'expanded' ? "display: none;" : null) . "'>" . escape($menu_item_sub['menu_language_title']) . "</span>";
 						$html .= $menu_sub_icon . "</a>\n";
 					}
 					$html .= "	</div>\n";
@@ -1511,7 +1567,7 @@ class menu {
 			$user_graphic = "		<span style=\"display: inline-block; vertical-align: middle; width: " . $user_graphic_size . "px; height: " . $user_graphic_size . "px; border-radius: 50%; margin-right: 7px; margin-top: " . ($user_graphic_size > 18 ? '-' . (ceil(($user_graphic_size - 18) / 2) - 4) : '-4') . "px; background-image: url('" . PROJECT_PATH . "/core/contacts/contact_attachment.php?id=" . $_SESSION['user']['contact_image'] . "&action=download&sid=" . session_id() . "'); background-repeat: no-repeat; background-size: cover; background-position: center;\"></span>";
 		}
 		$html .= "		<span style='anchor-name: --user-menu; display: inline-block; padding-right: 20px; font-size: 90%;'>\n";
-		$html .= "			<a href='show:usermenu' title=\"" . $this->username . "\" onclick=\"event.preventDefault(); $('#body_header_user_menu').toggleFadeSlide();\">" . ($user_graphic ?? null) . "<span class='d-none d-sm-inline'>" . escape($this->username) . "</span></a>";
+		$html .= "			<a href='show:usermenu' title=\"" . escape($this->username) . "\" onclick=\"event.preventDefault(); ui_effects.toggle('body_header_user_menu', 200);\">" . ($user_graphic ?? null) . "<span class='d-none d-sm-inline'>" . escape($this->username) . "</span></a>";
 		$html .= "		</span>\n";
 		//domain name/selector (sm+)
 		if (!empty($this->username) && permission_exists('domain_select') && count($_SESSION['domains']) > 1 && $this->settings->get('theme', 'domain_visible') == 'true') {
@@ -1530,6 +1586,8 @@ class menu {
 		//styles below are defined here to prevent caching (following a permission change, etc)
 		$html .= "<style>\n";
 		$html .= "div#body_header_user_menu {\n";
+		$html .= "		top: 60px;\n";
+		$html .= "		right: 10px;\n";
 		$html .= "		position-anchor: --user-menu;\n";
 		$html .= "		top: calc(anchor(bottom) + 8px);\n";
 		$html .= "		right: calc(anchor(right) + 4px);\n";

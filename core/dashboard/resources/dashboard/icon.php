@@ -23,15 +23,15 @@
 
 //dashboard icon
 	echo "<div class='hud_box'>\n";
-	echo "	<div class='hud_content' onclick=\"".(empty($widget_details_state) || $widget_details_state == "disabled" ? "window.open('".$widget_url."', '".$widget_target."', '".$window_parameters."'); return false;" : "$('#hud_icon_details').slideToggle('fast');")."\">\n";
-	echo "		<span class='hud_title'><a style='padding: 10px 0;' onclick=\"window.open('".$widget_url."', '".$widget_target."', '".$window_parameters."'); return false;\">".escape($widget_label)."</a></span>\n";
-	echo "		<span class='hud_stat'><a style='padding: 10px 20px;' onclick=\"window.open('".$widget_url."', '".$widget_target."', '".$window_parameters."'); return false;\"><i class=\"fas ".$widget_icon."\"></i></a></span>\n";
+	echo "	<div class='hud_content' onclick=\"".(empty($widget_details_state) || $widget_details_state == "disabled" ? "window.open('".$widget_url."', '".$widget_target."', '".$window_parameters."'); return false;" : "ui_effects.slide_toggle('hud_icon_details', 200);")."\">\n";
+	echo "		<span class='hud_title'>".escape($widget_label)."</span>\n";
+	echo "		<span class='hud_stat'><i class=\"fas ".$widget_icon."\"></i></span>\n";
 	echo "	</div>\n";
 
 	if (!empty($widget_details_state) && $widget_details_state != "disabled") {
 		echo "	<div class='hud_details hud_box' id='hud_icon_details' style='padding: 20px; 10%; overflow: auto; ".(!empty($row['widget_detail_background_color']) ? "background: ".$row['widget_detail_background_color'].";" : null)."'>".str_replace("\r", '<br>', escape($widget_content_details))."</div>\n";
 	}
-	echo "	<span class='hud_expander' onclick=\"$('#hud_icon_details').slideToggle('fast');\"><span class='fas fa-ellipsis-h'></span></span>";
+	echo "	<span class='hud_expander' onclick=\"ui_effects.slide_toggle('hud_icon_details', 200);\"><span class='fas fa-ellipsis-h'></span></span>";
 	echo "</div>\n";
 
 ?>

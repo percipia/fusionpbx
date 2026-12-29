@@ -72,22 +72,26 @@ foreach($array as $key => $value) {
 }
 
 //include the header
+$document['title'] = $text['title-destination_map'];
 require_once "resources/header.php";
 
 //show the content
 echo "<div class='action_bar' id='action_bar'>\n";
 echo "	<div class='heading'><b>".$text['title-destination_map']."</b><div class='count'>".number_format($num_rows)."</div></div>\n";
 echo "	<div class='actions'>\n";
-echo 		"<form id='form_search' class='inline' method='get'>\n";
-echo 		"<input type='text' class='txt list-search' name='search' id='search' value=\"".escape($search)."\" placeholder=\"".$text['label-search']."\" onkeydown=''>";
+echo "		<form id='form_search' class='inline' method='get'>\n";
+echo "		<input type='text' class='txt list-search' name='search' id='search' value=\"".escape($search)."\" placeholder=\"".$text['label-search']."\" onkeydown=''>";
 echo button::create(['label'=>$text['button-search'],'icon'=>$settings->get('theme', 'button_icon_search'),'type'=>'submit','id'=>'btn_search']);
-if ($paging_controls_mini != '') {
-	echo 	"<span style='margin-left: 15px;'>".$paging_controls_mini."</span>";
+if (!empty($paging_controls_mini)) {
+	echo "	<span style='margin-left: 15px;'>".$paging_controls_mini."</span>";
 }
 echo "		</form>\n";
 echo "	</div>\n";
-echo "	<div style='clear: both;'>".$text['description-destination_map']."</div>\n";
+echo "	<div style='clear: both;'></div>\n";
 echo "</div>\n";
+
+echo $text['description-destination_map']."\n";
+echo "<br /><br />\n";
 
 //loop through the destinations array
 if (!empty($destination_array)) {
@@ -103,13 +107,12 @@ if (!empty($destination_array)) {
 			$app_name_list = 'call_center_queues.php';
 		}
 
-		//echo "<h3>".$text['title-'.$key]."</h3>\n";
-		echo "<div class=\"category\" id=\"".escape($key)."\">\n";
-		echo "<b><a href='/app/".$key."/".$app_name_list."'>".$text2['title-'.$key]."</a></b><br>\n";
-		echo "<div class=\"card\">\n";
+		echo "<div class='category' id='".escape($key)."'>\n";
+		echo "<a href='/app/".$key."/".$app_name_list."'><b>".$text2['title-'.$key]."</b></a><br>\n";
+		echo "<div class='card'>\n";
 
 		echo "	<table class='list'>\n";
-		echo "	<tr class='list-row' href='".$list_row_url."'>\n";
+		echo "	<tr class='list-header' href='".($list_row_url ?? '')."'>\n";
 		echo "		<th>".$text['label-label']."</th>\n";
 		echo "		<th>".$text['label-extension']."</th>\n";
 		echo "		<th>&nbsp;</th>\n";
@@ -124,15 +127,15 @@ if (!empty($destination_array)) {
 				}
 
 				//set the row URL
-				$list_row_url = '/app/'.$key.'/'.$app_name_edit.'?id='.$row['uuid'];
+				$list_row_url = '/app/'.urlencode($key).'/'.$app_name_edit.'?id='.urlencode($row['uuid']);
 
 				//show the row
-				echo "	<tr class='list-row' href='".$list_row_url."'>\n";
+				echo "	<tr class='list-row' href='".escape($list_row_url)."'>\n";
 				echo "		<td class='overflow no-wrap'>\n";
-				echo "			".$row['label']."\n";
+				echo "			".escape($row['label'])."\n";
 				echo "		</td>\n";
 				echo "		<td class='overflow no-wrap'>\n";
-				echo "			".$row['extension']."\n";
+				echo "			".escape($row['extension'])."\n";
 				echo "		</td>\n";
 				// echo "		<td class='overflow no-wrap'>\n";
 				// echo "			".$row['description']."\n";

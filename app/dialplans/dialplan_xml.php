@@ -35,6 +35,9 @@
 		exit;
 	}
 
+//set the defaults
+	$dialplan_uuid = '';
+
 //get and the domain_uuid from the PHP session
 	$domain_uuid = $_SESSION['domain_uuid'];
 	$domain_name = $_SESSION['domain_name'];
@@ -43,16 +46,44 @@
 	if (!empty($_REQUEST['id']) && is_uuid($_REQUEST['id'])) {
 		$dialplan_uuid = $_REQUEST['id'];
 	}
-	if (!empty($_REQUEST['app_uuid']) && is_uuid($_REQUEST['app_uuid'])) {
-		$app_uuid = $_REQUEST['app_uuid'];
-	}
-	if (!empty($_REQUEST['context']) && $_REQUEST['context'] == 'public') {
-		$context = $_REQUEST['context'];
-	}
 	$dialplan_xml = $_REQUEST['dialplan_xml'] ?? '';
 
+// Set variables from http GET parameters
+	$app_uuid = is_uuid($_GET['app_uuid'] ?? '') ? $_GET['app_uuid'] : '';
+	$context = $_GET['context'] ?? '';
+	$page = is_numeric($_GET['page'] ?? '') ? $_GET['page'] : 0;
+	$order_by = preg_replace('#[^a-zA-Z0-9_\-]#', '', $_GET['order_by'] ?? '');
+	$order = ($_GET['order'] ?? '') === 'desc' ? 'desc' : 'asc';
+	$search = $_GET['search'] ?? '';
+	$show = $_GET['show'] ?? '';
+
+// Build the query string
+	$url_params = [];
+	if (!empty($app_uuid)) {
+		$url_params['app_uuid'] = $app_uuid;
+	}
+	if (!empty($context)) {
+		$url_params['context'] = $context;
+	}
+	if (!empty($page)) {
+		$url_params['page'] = $page;
+	}
+	if (!empty($_GET['order_by'])) {
+		$url_params['order_by'] = $order_by;
+	}
+	if (!empty($_GET['order'])) {
+		$url_params['order'] = $order;
+	}
+	if (!empty($search)) {
+		$url_params['search'] = $search;
+	}
+	if (!empty($show) && $show == 'all' && permission_exists('dialplan_all')) {
+		$url_params['show'] = $show;
+	}
+	$query_string = http_build_query($url_params);
+
 //process the HTTP POST
-	if (!empty($_POST) && !empty($dialplan_uuid) && !empty($_REQUEST['app_uuid']) && !empty($_REQUEST['app_uuid'])) {
+	if (!empty($_POST) && !empty($dialplan_uuid)) {
 
 		//validate the token
 			$token = new token;
@@ -66,6 +97,10 @@
 			if (is_uuid($dialplan_uuid)) {
 				$sql = "select * from v_dialplans ";
 				$sql .= "where dialplan_uuid = :dialplan_uuid ";
+				if (!permission_exists('dialplan_all') && !permission_exists('dialplan_domain')) {
+					$sql .= "and (domain_uuid = :domain_uuid or domain_uuid is null) ";
+					$parameters['domain_uuid'] = $domain_uuid;
+				}
 				$parameters['dialplan_uuid'] = $dialplan_uuid;
 				$row = $database->select($sql, $parameters, 'row');
 				if (is_array($row) && @sizeof($row) != 0) {
@@ -77,42 +112,48 @@
 
 		//sanitize the xml
 			$dialplan_valid = true;
-			if (preg_match("/.*([\"\'])system([\"\']).*>/i", $dialplan_xml)) {
+			//decode character references first, entity encoded values such as &#115;ystem decode to a blocked application when switch parses the dialplan
+			$dialplan_xml_filtered = html_entity_decode($dialplan_xml, ENT_QUOTES | ENT_XML1);
+			if (preg_match("/.*([\"\'])system([\"\']).*>/i", $dialplan_xml_filtered)) {
 				$dialplan_valid = false;
 			}
-			if (preg_match("/.*([\"\'])bgsystem([\"\']).*>/i", $dialplan_xml)) {
+			if (preg_match("/.*([\"\'])bgsystem([\"\']).*>/i", $dialplan_xml_filtered)) {
 				$dialplan_valid = false;
 			}
-			if (preg_match("/.*([\"\'])bg_spawn([\"\']).*>/i", $dialplan_xml)) {
+			if (preg_match("/.*([\"\'])bg_spawn([\"\']).*>/i", $dialplan_xml_filtered)) {
 				$dialplan_valid = false;
 			}
-			if (preg_match("/.*([\"\'])spawn([\"\']).*>/i", $dialplan_xml)) {
+			if (preg_match("/.*([\"\'])spawn([\"\']).*>/i", $dialplan_xml_filtered)) {
 				$dialplan_valid = false;
 			}
-			if (preg_match("/.*([\"\'])spawn_stream([\"\']).*>/i", $dialplan_xml)) {
+			if (preg_match("/.*([\"\'])spawn_stream([\"\']).*>/i", $dialplan_xml_filtered)) {
 				$dialplan_valid = false;
 			}
-			if (preg_match("/.*{system.*/i", $dialplan_xml)) {
+			if (preg_match("/.*{system.*/i", $dialplan_xml_filtered)) {
 				$dialplan_valid = false;
 			}
-			if (preg_match("/.*{bgsystem.*/i", $dialplan_xml)) {
+			if (preg_match("/.*{bgsystem.*/i", $dialplan_xml_filtered)) {
 				$dialplan_valid = false;
 			}
-			if (preg_match("/.*{bg_spawn.*/i", $dialplan_xml)) {
+			if (preg_match("/.*{bg_spawn.*/i", $dialplan_xml_filtered)) {
 				$dialplan_valid = false;
 			}
-			if (preg_match("/.*{spawn.*/i", $dialplan_xml)) {
+			if (preg_match("/.*{spawn.*/i", $dialplan_xml_filtered)) {
 				$dialplan_valid = false;
 			}
-			if (preg_match("/.*{spawn_stream.*/i", $dialplan_xml)) {
+			if (preg_match("/.*{spawn_stream.*/i", $dialplan_xml_filtered)) {
 				$dialplan_valid = false;
 			}
 
 		//disable XML entities and load the XML object to test if the XML is valid
 			if ($dialplan_valid) {
 				preg_match_all('/^\s*<extension.+>(?:[\S\s])+<\/extension>\s*$/mU', $dialplan_xml, $matches);
-				foreach($matches as $match) {
-					if (!xml::valid($xml)) {
+				if (empty($matches[0])) {
+					//nothing matched, the submitted value is not a dialplan extension
+					$dialplan_valid = false;
+				}
+				foreach($matches[0] as $match) {
+					if (!xml::valid($match)['valid']) {
 						//$errors = libxml_get_errors();
 						$dialplan_valid = false;
 						break;
@@ -147,7 +188,7 @@
 			}
 
 		//redirect the user
-			header("Location: dialplan_edit.php?id=".$dialplan_uuid.(is_uuid($app_uuid) ? "&app_uuid=".$app_uuid : null));
+			header("Location: dialplan_edit.php?id=".$dialplan_uuid.($query_string ? '&'.$query_string : ''));
 			exit;
 
 	}
@@ -170,7 +211,7 @@
 			$dialplan_number = $row["dialplan_number"];
 			$dialplan_order = $row["dialplan_order"];
 			$dialplan_continue = $row["dialplan_continue"];
-			$dialplan_context = $row["dialplan_context"];
+			$dialplan_context = $row["dialplan_context"] ?? '';
 			$dialplan_xml = $row["dialplan_xml"];
 			$dialplan_enabled = $row["dialplan_enabled"];
 			$dialplan_description = $row["dialplan_description"];
@@ -229,17 +270,23 @@
 
 // load editor preferences/defaults
 	$setting_size = !empty($settings->get('editor', 'font_size')) ? $settings->get('editor', 'font_size') : '12px';
+	if (!preg_match('/^(\d+(\.\d+)?|auto)(px|pt|em|%)$/', (string) $setting_size)) {
+		$setting_size = '12px';
+	}
 	$setting_theme = !empty($settings->get('editor', 'theme')) ? $settings->get('editor', 'theme') : 'cobalt';
-	$setting_invisibles = $settings->get('editor', 'invisibles', 'false');
-	$setting_indenting = $settings->get('editor', 'indent_guides', 'false');
-	$setting_numbering = $settings->get('editor', 'line_numbers', 'true');
+	if (!preg_match('/^[a-zA-Z0-9_]+$/', (string) $setting_theme)) {
+		$setting_theme = 'cobalt';
+	}
+	$setting_invisibles = filter_var($settings->get('editor', 'invisibles', 'false'), FILTER_VALIDATE_BOOLEAN) ? 'true' : 'false';
+	$setting_indenting = filter_var($settings->get('editor', 'indent_guides', 'false'), FILTER_VALIDATE_BOOLEAN) ? 'true' : 'false';
+	$setting_numbering = filter_var($settings->get('editor', 'line_numbers', 'true'), FILTER_VALIDATE_BOOLEAN) ? 'true' : 'false';
 
 //set the button back link
 	if (is_array($dialplan_uuid)) {
-		$button_back_link = 'dialplan_edit.php?id='.urlencode($dialplan_uuid).(!empty($app_uuid) && is_uuid($app_uuid) ? "&app_uuid=".urlencode($app_uuid) : null);
+		$button_back_link = 'dialplan_edit.php?id='.urlencode($dialplan_uuid).($query_string ? '&'.$query_string : '');
 	}
 	else {
-		$button_back_link = 'dialplans.php';
+		$button_back_link = 'dialplans.php'.($query_string ? '?'.$query_string : '');
 	}
 
 //create token
@@ -318,7 +365,7 @@
 	echo "<br />\n";
 
 	echo "<div class='card'>\n";
-	echo "	<textarea name='dialplan_xml' id='dialplan_xml' style='display: none;'>".$dialplan_xml."</textarea>";
+	echo "	<textarea name='dialplan_xml' id='dialplan_xml' style='display: none;'>".escape_textarea($dialplan_xml)."</textarea>";
 	echo "	<table cellpadding='0' cellspacing='0' border='0' style='width: 100%;'>\n";
 	echo "		<tr>\n";
 	echo "			<td valign='middle' style='padding: 0 6px;' width='100%'><span id='description'></span></td>\n";
@@ -394,7 +441,6 @@
 	echo "</div>\n";
 	echo "<br />\n";
 
-	echo "<input type='hidden' name='app_uuid' value='".escape($app_uuid ?? null)."'>\n";
 	echo "<input type='hidden' name='dialplan_uuid' value='".escape($dialplan_uuid ?? null)."'>\n";
 	echo "<input type='hidden' name='".$token['name']."' value='".$token['hash']."'>\n";
 

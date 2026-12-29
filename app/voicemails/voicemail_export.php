@@ -61,6 +61,29 @@
 	$available_columns[] = 'voicemail_tutorial';
 
 //define the functions
+	/**
+	 * Escapes a field for CSV. A leading = + - @ or tab is interpreted as a formula by
+	 * spreadsheet applications so it is neutralized before being written to the file.
+	 *
+	 * @param mixed $value The value to escape.
+	 *
+	 * @return string The escaped value.
+	 */
+	function csv_escape($value): string {
+		$value = (string) $value;
+		if ($value !== '' && strpbrk($value[0], "=+-@\t\r") !== false) {
+			$value = "'" . $value;
+		}
+		return $value;
+	}
+
+	/**
+	 * Converts a 2D array into a CSV string.
+	 *
+	 * @param array &$array The input array to convert. Each inner array represents a row in the CSV output.
+	 *
+	 * @return string|null The CSV data as a string, or null if the input array is empty.
+	 */
 	function array2csv(array &$array) {
 		if (count($array) == 0) {
 			return null;
@@ -69,12 +92,20 @@
 		$df = fopen("php://output", 'w');
 		fputcsv($df, array_keys(reset($array)));
 		foreach ($array as $row) {
-			fputcsv($df, $row);
+			//the exported values are user supplied so escape each field before writing it
+			fputcsv($df, array_map('csv_escape', $row));
 		}
 		fclose($df);
 		return ob_get_clean();
 	}
 
+	/**
+	 * Sends HTTP headers to initiate a file download.
+	 *
+	 * @param string $filename The name of the file to be downloaded.
+	 *
+	 * @return void
+	 */
 	function download_send_headers($filename) {
 		// disable caching
 		$now = gmdate("D, d M Y H:i:s");

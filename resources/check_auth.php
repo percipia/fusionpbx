@@ -17,7 +17,7 @@
 
 	The Initial Developer of the Original Code is
 	Mark J Crane <markjcrane@fusionpbx.com>
-	Portions created by the Initial Developer are Copyright (C) 2008-2025
+	Portions created by the Initial Developer are Copyright (C) 2008-2026
 	the Initial Developer. All Rights Reserved.
 
 	Contributor(s):
@@ -30,11 +30,6 @@
 //add multi-lingual support
 	$language = new text;
 	$text = $language->get(null, 'resources');
-
-//for compatibility, require this library if less than version 5.5
-	if (version_compare(phpversion(), '5.5', '<')) {
-		require_once "resources/functions/password.php";
-	}
 
 //start the session
 	if (function_exists('session_start')) {
@@ -123,12 +118,12 @@
 		//validate the username and password
 			$auth = new authentication(['settings' => $settings]);
 			$result = $auth->validate();
+			$remember_me_login = ($result['plugin'] ?? '') === 'remember_me';
 
 		//if not authorized
 			if (empty($_SESSION['authorized']) || !$_SESSION['authorized']) {
 				//log the failed auth attempt to the system to the syslog server
 				openlog('FusionPBX', LOG_NDELAY, LOG_AUTH);
-
 				//strip newlines/tabs to prevent log injection
 				$failed_username = preg_replace('/[\r\n\t]/', '', (string)($result["username"] ?? ''));
 				syslog(LOG_WARNING, '['.$_SERVER['REMOTE_ADDR']."] authentication failed for ".$failed_username);
@@ -149,7 +144,7 @@
 			settings::clear_cache();
 
 		//if logged in, redirect to login destination
-			if (!isset($_REQUEST["key"]) && !isset($_COOKIE['remember_me'])) {
+			if (!isset($_REQUEST["key"]) && !$remember_me_login) {
 				//redirect the user
 				if (isset($_SESSION['redirect_path'])) {
 					$redirect_path = (string)$_SESSION['redirect_path'];

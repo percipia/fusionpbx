@@ -43,9 +43,17 @@
 	require_once "resources/classes/template.php";
 	require_once "core/install/resources/classes/install.php";
 
+//security headers (this page does not include resources/require.php)
+	header("Content-Security-Policy: frame-ancestors 'self';");
+	header("X-Content-Type-Options: nosniff");
+	header("Referrer-Policy: strict-origin-when-cross-origin");
+
+//mark the session cookie secure when the installer itself is being served over https
+	$is_https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['SERVER_PORT'] ?? '') == '443');
+
 //start the session before text object stores values in session
 	ini_set("session.cookie_httponly", 'true');
-	ini_set("session.cookie_secure", 'false');
+	ini_set("session.cookie_secure", $is_https ? 'true' : 'false');
 	ini_set("session.cookie_samesite", 'Lax');
 	session_start();
 
@@ -64,7 +72,7 @@
 	$menu_uuid = 'b4750c3f-2a86-b00d-b7d0-345c14eca286';
 
 //error reporting
-	ini_set('display_errors', '1');
+	ini_set('display_errors', '0');
 	error_reporting (E_ALL ^ E_NOTICE); // Report warnings
 	//error_reporting (E_ALL); // Report everything
 	//error_reporting(E_ALL ^ E_NOTICE ^ E_WARNING ); //hide notices and warnings
@@ -131,6 +139,15 @@
 
 //process and save the data
 	if (!empty($_POST)) {
+		//validate the token to prevent CSRF, the installer creates an administrator account
+			$token_object = new token;
+			if (!$token_object->validate('install')) {
+				unset($_SESSION['install']);
+				http_response_code(403);
+				echo $text['message-invalid_token'];
+				exit;
+			}
+
 		foreach($_POST as $key => $value) {
 			switch($key) {
 				case 'admin_username':
@@ -141,7 +158,7 @@
 				case 'database_name':
 				case 'database_username':
 				case 'database_password':
-					$_SESSION['install'][$key] = $value;
+					$_SESSION['install'][$key] = is_scalar($value) ? (string) $value : '';
 			}
 		}
 		if (!empty($_REQUEST["step"]) && $_REQUEST["step"] == "install") {
@@ -150,6 +167,13 @@
 				echo "<pre>\n";
 				print_r($_SESSION['install']);
 				echo "</pre>\n";
+				exit;
+			}
+
+			//check for all required data, an empty password would create a superadmin account that anyone can use
+			if (empty($_SESSION['install']['admin_username']) || empty($_SESSION['install']['admin_password'])) {
+				unset($_SESSION['install']);
+				echo "Username and Password Required";
 				exit;
 			}
 
@@ -172,7 +196,7 @@
 			sleep(1);
 
 			//add the database schema
-			$output = shell_exec('cd '.dirname(__DIR__, 2).' && php /var/www/fusionpbx/core/upgrade/upgrade_schema.php');
+			$output = shell_exec('cd '.dirname(__DIR__, 2).' && php '.dirname(__DIR__, 2).'/core/upgrade/upgrade_schema.php');
 
 			//connect to the database
 			$database = new database;
@@ -180,9 +204,19 @@
 			//get the domain name
 			$domain_name = $_SESSION['install']['domain_name'];
 
+			//check the domain name, it is used in file and directory paths
+			if (!preg_match('/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/', $domain_name)) {
+				unset($_SESSION['install']);
+				echo "Domain Name Invalid";
+				exit;
+			}
+
+			//lowercase the domain name so it is stored and matched consistently
+			$domain_name = strtolower($domain_name);
+
 			//check to see if the domain name exists if it does update the domain_uuid
 			$sql = "select domain_uuid from v_domains ";
-			$sql .= "where domain_name = :domain_name ";
+			$sql .= "where lower(domain_name) = lower(:domain_name) ";
 			$parameters = [];
 			$parameters['domain_name'] = $domain_name;
 			$domain_uuid = $database->select($sql, $parameters, 'column');
@@ -217,20 +251,27 @@
 				$p->delete("domain_add", "temp");
 			}
 
+			//rotate the session to avoid session fixation before storing privileged values
+			session_regenerate_id(true);
+
 			//set the session domain ID and name
 			$_SESSION['domain_uuid'] = $domain_uuid;
 			$_SESSION['domain_name'] = $domain_name;
 
 			//app defaults
-			$output = shell_exec('cd '.dirname(__DIR__, 2).' && php /var/www/fusionpbx/core/upgrade/upgrade_domains.php');
+			$output = shell_exec('cd '.dirname(__DIR__, 2).' && php '.dirname(__DIR__, 2).'/core/upgrade/upgrade_domains.php');
 
 			//prepare the user settings
 			$admin_username = $_SESSION['install']['admin_username'];
 			$admin_password = $_SESSION['install']['admin_password'];
 
+			//md5 password hash
+			// $user_salt = uuid();
+			// $password_hash = md5($user_salt . $admin_password);
+
 			//prepare the password hash
-			$user_salt = uuid();
-			$password_hash = md5($user_salt . $admin_password);
+			$options = ['cost' => 10];
+			$password_hash = password_hash($admin_password, PASSWORD_DEFAULT, $options);
 
 			//get the user_uuid if the user exists
 			$sql = "select user_uuid from v_users ";
@@ -271,7 +312,7 @@
 			$array['users'][0]['user_uuid'] = $user_uuid;
 			$array['users'][0]['username'] = $admin_username;
 			$array['users'][0]['password'] = $password_hash;
-			$array['users'][0]['salt'] = $user_salt;
+			$array['users'][0]['salt'] = $user_salt ?? null;
 			$array['users'][0]['user_enabled'] = 'true';
 			$array['user_groups'][0]['user_group_uuid'] = uuid();
 			$array['user_groups'][0]['domain_uuid'] = $domain_uuid;
@@ -301,15 +342,19 @@
 			*/
 
 			//write the switch.conf.xml file
-			if (!$domain_exists && file_exists($switch_conf_dir)) {
-				switch_conf_xml();
-			}
+			// if (!$domain_exists && file_exists($switch_conf_dir)) {
+			// 	switch_conf_xml();
+			// }
 
 			#app defaults
-			$output = shell_exec('cd '.dirname(__DIR__, 2).' && php /var/www/fusionpbx/core/upgrade/upgrade_domains.php');
+			$output = shell_exec('cd '.dirname(__DIR__, 2).' && php '.dirname(__DIR__, 2).'/core/upgrade/upgrade_domains.php');
+
+			//remove the submitted credentials from the session
+			unset($_SESSION['install']);
 
 			//install completed - prompt the user to login
 			header("Location: /logout.php");
+			exit;
 		}
 	}
 
@@ -325,7 +370,7 @@
 
 //get the domain
 	$domain_array = explode(":", $_SERVER["HTTP_HOST"]);
-	$domain_name = $domain_array[0];
+	$domain_name = htmlspecialchars($domain_array[0], ENT_QUOTES, 'UTF-8'); //escape the client supplied host before output
 
 //initialize a template object
 	$view = new template();
@@ -333,6 +378,12 @@
 	$view->template_dir = dirname(__DIR__, 2).'/core/install/resources/views/';
 	$view->cache_dir = sys_get_temp_dir();
 	$view->init();
+
+//create a token to protect the form submissions from CSRF
+	$token_object = new token;
+	$token = $token_object->create('install');
+	$view->assign("token_name", $token['name']);
+	$view->assign("token_hash", $token['hash']);
 
 //assign default values to the template
 	$view->assign("admin_username", "admin");

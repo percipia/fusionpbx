@@ -24,6 +24,9 @@
 	Mark J Crane <markjcrane@fusionpbx.com>
 */
 
+//declare global variables
+	global $database;
+
 //includes files
 	require_once dirname(__DIR__, 2) . "/resources/require.php";
 	require_once "resources/check_auth.php";
@@ -38,7 +41,9 @@
 	$text = $language->get();
 
 //initialize the settings object
-	$settings = new settings(['database' => $database, 'domain_uuid' => $domain_uuid]);
+	$domain_uuid = $domain_uuid ?? $_SESSION['domain_uuid'] ?? null;
+	$user_uuid = $user_uuid ?? $_SESSION['user_uuid'] ?? null;
+	$settings = new settings(['database' => $database, 'domain_uuid' => $domain_uuid, 'user_uuid' => $user_uuid]);
 
 //initialize the destination object
 	$destination = new destinations;
@@ -55,6 +60,68 @@
 		$action = "add";
 	}
 
+//verify the destination belongs to the current domain unless the user is allowed to access all domains
+	if (!permission_exists('destination_domain') && !permission_exists('destination_all')) {
+		$checked_uuids = [];
+		if (!empty($destination_uuid) && is_uuid($destination_uuid)) {
+			$checked_uuids[] = $destination_uuid;
+		}
+		if (is_uuid($_POST["destination_uuid"] ?? '')) {
+			$checked_uuids[] = $_POST["destination_uuid"];
+		}
+		foreach ($checked_uuids as $checked_uuid) {
+			$sql = "select domain_uuid from v_destinations ";
+			$sql .= "where destination_uuid = :destination_uuid ";
+			$parameters['destination_uuid'] = $checked_uuid;
+			$row = $database->select($sql, $parameters, 'row');
+			if (!empty($row) && !empty($row['domain_uuid']) && $row['domain_uuid'] != $_SESSION['domain_uuid']) {
+				echo "access denied";
+				exit;
+			}
+			unset($sql, $parameters, $row);
+		}
+		unset($checked_uuids);
+
+		//verify the posted dialplan uuid does not belong to another domain, it is used to update the dialplan
+		if (is_uuid($_POST["dialplan_uuid"] ?? '')) {
+			$sql = "select domain_uuid from v_dialplans ";
+			$sql .= "where dialplan_uuid = :dialplan_uuid ";
+			$parameters['dialplan_uuid'] = $_POST["dialplan_uuid"];
+			$row = $database->select($sql, $parameters, 'row');
+			if (!empty($row) && !empty($row['domain_uuid']) && $row['domain_uuid'] != $_SESSION['domain_uuid']) {
+				echo "access denied";
+				exit;
+			}
+			unset($sql, $parameters, $row);
+		}
+	}
+
+// Set variables from http GET parameters
+	$page = is_numeric($_GET['page'] ?? '') ? $_GET['page'] : 0;
+	$order_by = preg_replace('#[^a-zA-Z0-9_\-]#', '', $_GET['order_by'] ?? '');
+	$order = ($_GET['order'] ?? '') === 'desc' ? 'desc' : 'asc';
+	$search = $_GET['search'] ?? '';
+	$show = $_GET['show'] ?? '';
+
+// Build the query string
+	$url_params = [];
+	if (!empty($page)) {
+		$url_params['page'] = $page;
+	}
+	if (!empty($_GET['order_by'])) {
+		$url_params['order_by'] = $order_by;
+	}
+	if (!empty($_GET['order'])) {
+		$url_params['order'] = $order;
+	}
+	if (!empty($search)) {
+		$url_params['search'] = $search;
+	}
+	if (!empty($show) && $show == 'all' && permission_exists('destination_all')) {
+		$url_params['show'] = $show;
+	}
+	$query_string = http_build_query($url_params);
+
 //set the type
 	$destination_type = !empty($_GET['type']) ? $_GET['type'] : 'inbound';
 	switch ($destination_type) {
@@ -67,6 +134,14 @@
 //get the call recording extension
 	$record_extension = $settings->get('call_recordings', 'record_extension', 'mp3');
 
+//get the caller id name/number required + format settings
+	$destination_required_fields				= $settings->get('destinations', 'required_fields', []);
+	$destination_caller_id_number_format		= $settings->get('destinations', 'caller_id_number_format', '');
+	$destination_caller_id_name_required		= in_array('destination_caller_id_name', is_array($destination_required_fields) ? $destination_required_fields : []) ? " required='required'" : "";
+	$destination_caller_id_number_required		= in_array('destination_caller_id_number', is_array($destination_required_fields) ? $destination_required_fields : []) ? " required='required'" : "";
+	$destination_caller_id_name_cell			= required_field_vncell_class('destination_caller_id_name', $destination_required_fields);
+	$destination_caller_id_number_cell			= required_field_vncell_class('destination_caller_id_number', $destination_required_fields);
+
 //get total destination count from the database, check limit, if defined
 	if ($action == 'add' && $settings->get('limit', 'destinations', '') != '' && !permission_exists('destination_domain')) {
 		$sql = "select count(*) from v_destinations where domain_uuid = :domain_uuid ";
@@ -76,7 +151,7 @@
 
 		if ($total_destinations >= $settings->get('limit', 'destinations', '')) {
 			message::add($text['message-maximum_destinations'].' '.$settings->get('limit', 'destinations', ''), 'negative');
-			header('Location: destinations.php');
+			header('Location: destinations.php'.($query_string ? '?'.$query_string : ''));
 			exit;
 		}
 	}
@@ -89,9 +164,12 @@
 			}
 
 		//set the variables
-			$dialplan_uuid = $_POST["dialplan_uuid"] ?? null;
-			$domain_uuid = $_POST["domain_uuid"];
-			$destination_type = $_POST["destination_type"];
+			$dialplan_uuid = is_uuid($_POST["dialplan_uuid"] ?? '') ? $_POST["dialplan_uuid"] : null;
+			$domain_uuid = $_POST["domain_uuid"] ?? null;
+			if (!empty($domain_uuid) && !is_uuid($domain_uuid)) {
+				$domain_uuid = $_SESSION['domain_uuid'] ?? null;
+			}
+			$destination_type = $_POST["destination_type"] ?? '';
 			$destination_condition_field = $_POST["destination_condition_field"] ?? null;
 			$destination_number = $_POST["destination_number"];
 			$destination_prefix = $_POST["destination_prefix"];
@@ -102,14 +180,27 @@
 			$destination_caller_id_number = $_POST["destination_caller_id_number"];
 			$destination_cid_name_prefix = $_POST["destination_cid_name_prefix"];
 			$destination_context = $_POST["destination_context"];
-			$destination_conditions = $_POST["destination_conditions"];
-			$destination_actions = $_POST["destination_actions"];
-			$fax_uuid = $_POST["fax_uuid"];
-			$provider_uuid = $_POST["provider_uuid"] ?? null;
-			$user_uuid = $_POST["user_uuid"];
-			$group_uuid = $_POST["group_uuid"];
-			$destination_order= $_POST["destination_order"];
-			$destination_enabled = $_POST["destination_enabled"];
+			$destination_conditions = is_array($_POST["destination_conditions"] ?? null) ? $_POST["destination_conditions"] : [];
+			$destination_actions = is_array($_POST["destination_actions"] ?? null) ? $_POST["destination_actions"] : [];
+			//sanitize the caller id prefix
+			$destination_cid_name_prefix = str_replace(array('$', '{', '}'), '', (string) $destination_cid_name_prefix);
+			//the destination type selects the dialplan and context behavior, limit it to known values
+			switch ($destination_type) {
+				case 'inbound': break;
+				case 'outbound': break;
+				case 'local': break;
+				default: $destination_type = 'inbound';
+			}
+			//the context is used as a cache key and stored in the dialplan, limit it to safe characters
+			if (!empty($destination_context) && $destination_context !== '${domain_name}' && !preg_match('/^[A-Za-z0-9._\-]+$/D', $destination_context)) {
+				$destination_context = preg_replace('#[^A-Za-z0-9._\-]#', '', $destination_context);
+			}
+			$fax_uuid = is_uuid($_POST["fax_uuid"] ?? '') ? $_POST["fax_uuid"] : null;
+			$provider_uuid = is_uuid($_POST["provider_uuid"] ?? '') ? $_POST["provider_uuid"] : null;
+			$user_uuid = is_uuid($_POST["user_uuid"] ?? '') ? $_POST["user_uuid"] : null;
+			$group_uuid = is_uuid($_POST["group_uuid"] ?? '') ? $_POST["group_uuid"] : null;
+			$destination_order = is_numeric($_POST["destination_order"] ?? '') ? intval($_POST["destination_order"]) : 100;
+			$destination_enabled = ($_POST["destination_enabled"] ?? 'true') === 'false' ? 'false' : 'true';
 			$destination_description = $_POST["destination_description"];
 			$destination_sell = check_float($_POST["destination_sell"] ?? '');
 			$currency = $_POST["currency"] ?? null;
@@ -139,6 +230,7 @@
 							$conditions[$i]['condition_expression'] = $row['condition_expression'];
 							$conditions[$i]['condition_app'] = $action_array[0];
 							$conditions[$i]['condition_data'] = $action_array[1];
+							$conditions[$i]['condition_description'] = $row['condition_description'];
 							$i++;
 						}
 					}
@@ -149,6 +241,22 @@
 
 //process the http post
 	if (!empty($_POST) && empty($_POST["persistformvar"])) {
+
+		//the domain is limited to the session domain unless the user may select a domain or access all domains
+			if (!permission_exists('destination_domain') && !permission_exists('destination_all')) {
+				$domain_uuid = $_SESSION['domain_uuid'] ?? null;
+			}
+			elseif (!permission_exists('destination_domain') && !empty($domain_uuid) && is_uuid($domain_uuid)) {
+				//access all domains is allowed to edit in another domain, verify the domain exists rather than trusting the posted value
+					$sql = "select domain_uuid from v_domains ";
+					$sql .= "where domain_uuid = :domain_uuid ";
+					$parameters['domain_uuid'] = $domain_uuid;
+					$row = $database->select($sql, $parameters, 'row');
+					if (empty($row)) {
+						unset($domain_uuid);
+					}
+					unset($sql, $parameters, $row);
+			}
 
 		//initialize the destinations object
 			if (permission_exists('destination_domain') && !empty($domain_uuid) && is_uuid($domain_uuid)) {
@@ -161,6 +269,16 @@
 			}
 			if ($destination_type =="outbound" && empty($destination_context)) {
 				$destination_context = $_SESSION['domain_name'];
+			}
+
+		//check the permission for the action
+			if ($action == "update" && !permission_exists('destination_edit')) {
+				echo "access denied";
+				exit;
+			}
+			if ($action == "add" && !permission_exists('destination_add')) {
+				echo "access denied";
+				exit;
 			}
 
 		//validate the token
@@ -196,8 +314,24 @@
 			//if (empty($destination_prefix) && permission_exists('destination_prefix')) { $msg .= $text['message-required']." ".$text['label-destination_country_code']."<br>\n"; }
 			if (empty($destination_number)) { $msg .= $text['message-required']." ".$text['label-destination_number']."<br>\n"; }
 			if (empty($destination_context)) { $msg .= $text['message-required']." ".$text['label-destination_context']."<br>\n"; }
+			//check required caller id fields defined in the destinations/required setting
+			if (is_array($destination_required_fields)) {
+				foreach ($destination_required_fields as $required_field) {
+					if (permission_exists($required_field) && empty($_POST[$required_field] ?? null)) {
+						$msg .= $text['message-required']." ".$text['label-'.$required_field]."<br>\n";
+					}
+				}
+			}
+			//check the caller id number format, when a format is defined (destinations/caller_id_number_format)
+			if (!empty($destination_caller_id_number_format) && permission_exists('destination_caller_id_number')) {
+				$destination_caller_id_number_value = trim($_POST['destination_caller_id_number'] ?? '');
+				if ($destination_caller_id_number_value !== '' && !caller_id_number_format_valid($destination_caller_id_number_value, $destination_caller_id_number_format)) {
+					$msg .= $text['message-caller_id_number_format']." ".$text['label-destination_caller_id_number']." (".$destination_caller_id_number_format.")<br>\n";
+				}
+			}
 
-		//check for duplicates
+
+		//check for duplicates - this needs to check globally to find the duplicates across all domains
 			if ($action == 'add' && $destination_type == 'inbound' && $settings->get('destinations', 'unique', false)) {
 				$sql = "select count(*) from v_destinations ";
 				$sql .= "where (destination_number = :destination_number or destination_prefix || destination_number = :destination_number) ";
@@ -578,6 +712,9 @@
 								if (!empty($destination_ringback) && $ringbacks->valid($destination_ringback)) {
 									$dialplan["dialplan_xml"] .= "		<action application=\"export\" data=\"ringback=".$destination_ringback."\" inline=\"true\"/>\n";
 									$dialplan["dialplan_xml"] .= "		<action application=\"export\" data=\"transfer_ringback=".$destination_ringback."\" inline=\"true\"/>\n";
+								} else {
+									$dialplan["dialplan_xml"] .= "		<action application=\"export\" data=\"ringback=\"\" inline=\"true\"/>\n";
+									$dialplan["dialplan_xml"] .= "		<action application=\"export\" data=\"transfer_ringback=\"\" inline=\"true\"/>\n";
 								}
 								if (!empty($destination_accountcode)) {
 									$dialplan["dialplan_xml"] .= "		<action application=\"export\" data=\"accountcode=".xml::sanitize($destination_accountcode)."\" inline=\"true\"/>\n";
@@ -822,37 +959,38 @@
 										}
 
 									//set the ringback
+										$dialplan["dialplan_details"][$y]["domain_uuid"] = $domain_uuid;
+										$dialplan["dialplan_details"][$y]["dialplan_uuid"] = $dialplan_uuid;
+										$dialplan["dialplan_details"][$y]["dialplan_detail_tag"] = "action";
+										$dialplan["dialplan_details"][$y]["dialplan_detail_type"] = "set";
 										if (!empty($destination_ringback) && $ringbacks->valid($destination_ringback)) {
-											//set the ringback
-											$dialplan["dialplan_details"][$y]["domain_uuid"] = $domain_uuid;
-											$dialplan["dialplan_details"][$y]["dialplan_uuid"] = $dialplan_uuid;
-											$dialplan["dialplan_details"][$y]["dialplan_detail_tag"] = "action";
-											$dialplan["dialplan_details"][$y]["dialplan_detail_type"] = "set";
 											$dialplan["dialplan_details"][$y]["dialplan_detail_data"] = "ringback=".$destination_ringback;
-											$dialplan["dialplan_details"][$y]["dialplan_detail_inline"] = "true";
-											$dialplan["dialplan_details"][$y]["dialplan_detail_group"] = $dialplan_detail_group;
-											$dialplan["dialplan_details"][$y]["dialplan_detail_order"] = $dialplan_detail_order;
-											$dialplan["dialplan_details"][$y]["dialplan_detail_enabled"] = "true";
-											$y++;
-
-											//increment the dialplan detail order
-											$dialplan_detail_order = $dialplan_detail_order + 10;
-
-											//set the transfer ringback
-											$dialplan["dialplan_details"][$y]["domain_uuid"] = $domain_uuid;
-											$dialplan["dialplan_details"][$y]["dialplan_uuid"] = $dialplan_uuid;
-											$dialplan["dialplan_details"][$y]["dialplan_detail_tag"] = "action";
-											$dialplan["dialplan_details"][$y]["dialplan_detail_type"] = "set";
-											$dialplan["dialplan_details"][$y]["dialplan_detail_data"] = "transfer_ringback=".$destination_ringback;
-											$dialplan["dialplan_details"][$y]["dialplan_detail_inline"] = "true";
-											$dialplan["dialplan_details"][$y]["dialplan_detail_group"] = $dialplan_detail_group;
-											$dialplan["dialplan_details"][$y]["dialplan_detail_order"] = $dialplan_detail_order;
-											$dialplan["dialplan_details"][$y]["dialplan_detail_enabled"] = "true";
-											$y++;
-
-											//increment the dialplan detail order
-											$dialplan_detail_order = $dialplan_detail_order + 10;
+										} else {
+											$dialplan["dialplan_details"][$y]["dialplan_detail_data"] = "ringback=\"\"";
 										}
+										$dialplan["dialplan_details"][$y]["dialplan_detail_inline"] = "true";
+										$dialplan["dialplan_details"][$y]["dialplan_detail_group"] = $dialplan_detail_group;
+										$dialplan["dialplan_details"][$y]["dialplan_detail_order"] = $dialplan_detail_order;
+										$dialplan["dialplan_details"][$y]["dialplan_detail_enabled"] = "true";
+										$y++;
+
+									//increment the dialplan detail order
+										$dialplan_detail_order = $dialplan_detail_order + 10;
+
+									//set the transfer ringback
+										$dialplan["dialplan_details"][$y]["domain_uuid"] = $domain_uuid;
+										$dialplan["dialplan_details"][$y]["dialplan_uuid"] = $dialplan_uuid;
+										$dialplan["dialplan_details"][$y]["dialplan_detail_tag"] = "action";
+										$dialplan["dialplan_details"][$y]["dialplan_detail_type"] = "set";
+										$dialplan["dialplan_details"][$y]["dialplan_detail_data"] = "transfer_ringback=".$destination_ringback;
+										$dialplan["dialplan_details"][$y]["dialplan_detail_inline"] = "true";
+										$dialplan["dialplan_details"][$y]["dialplan_detail_group"] = $dialplan_detail_group;
+										$dialplan["dialplan_details"][$y]["dialplan_detail_order"] = $dialplan_detail_order;
+										$dialplan["dialplan_details"][$y]["dialplan_detail_enabled"] = "true";
+										$y++;
+
+									//increment the dialplan detail order
+										$dialplan_detail_order = $dialplan_detail_order + 10;
 
 									//set the call accountcode
 										if (!empty($destination_accountcode)) {
@@ -1182,6 +1320,8 @@
 								$array['destinations'][$x]["destination_email"] = $destination_email;
 								if (!empty($destination_ringback) && $ringbacks->valid($destination_ringback)) {
 									$array['destinations'][$x]["destination_ringback"] = $destination_ringback;
+								} else {
+									$array['destinations'][$x]["destination_ringback"] = null;
 								}
 								$array['destinations'][$x]["destination_accountcode"] = $destination_accountcode;
 								$array['destinations'][$x]["destination_type_voice"] = $destination_type_voice ? 1 : null;
@@ -1211,7 +1351,7 @@
 										$action_data = $action_array[1] ?? null;
 
 										//build the actions array
-										if (isset($action_data) && !empty($action_data)) {
+										if (!empty($action_app)) {
 											if ($destination->valid($action_app.':'.$action_data)) {
 												$actions[$y]['destination_app'] = $action_app;
 												$actions[$y]['destination_data'] = $action_data;
@@ -1344,7 +1484,7 @@
 			if ($action == "update") {
 				message::add($text['message-update']);
 			}
-			header("Location: destination_edit.php?id=".urlencode($destination_uuid)."&type=".urlencode($destination_type));
+			header("Location: destination_edit.php?id=".urlencode($destination_uuid)."&type=".urlencode($destination_type).($query_string ? '&'.$query_string : ''));
 			return;
 	}
 
@@ -1469,8 +1609,8 @@
 	}
 
 //decode the json to an array
-	$destination_conditions = json_decode($destination_conditions ?? '', true);
-	$destination_actions = json_decode($destination_actions ?? '', true);
+	$destination_conditions = is_string($destination_conditions) ? json_decode($destination_conditions, true) : [];
+	$destination_actions = is_string($destination_actions) ? json_decode($destination_actions, true) : [];
 
 //prepare the conditions array, add an empty row
 	if (!empty($destination_conditions)) {
@@ -1479,12 +1619,14 @@
 		$destination_conditions[$i]['condition_field'] = '';
 		$destination_conditions[$i]['condition_app'] = '';
 		$destination_conditions[$i]['condition_data'] = '';
+		$destination_conditions[$i]['condition_description'] = '';
 	}
 	else {
 		$destination_conditions[0]['condition_field']  = '';
 		$destination_conditions[0]['condition_expression'] = '';
 		$destination_conditions[0]['condition_app'] = '';
 		$destination_conditions[0]['condition_data'] = '';
+		$destination_conditions[0]['condition_description'] = '';
 	}
 
 //get the dialplan details in an array
@@ -1692,7 +1834,7 @@
 	}
 	echo 	"</div>\n";
 	echo "	<div class='actions'>\n";
-	echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$settings->get('theme', 'button_icon_back'),'id'=>'btn_back','style'=>'margin-right: 15px;','link'=>'destinations.php?type='.urlencode($destination_type)]);
+	echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$settings->get('theme', 'button_icon_back'),'id'=>'btn_back','style'=>'margin-right: 15px;','link'=>'destinations.php?type='.urlencode($destination_type).($query_string ? '&'.$query_string : '')]);
 	if (permission_exists('destination_add') || permission_exists('destination_edit')) {
 		echo button::create(['type'=>'submit','label'=>$text['button-save'],'icon'=>$settings->get('theme', 'button_icon_save'),'id'=>'btn_save']);
 	}
@@ -1806,12 +1948,12 @@
 	//caller id name
 	if (permission_exists('destination_caller_id_name')) {
 		echo "<tr id='tr_caller_id_name'>\n";
-		echo "<td class='vncell' valign='top' align='left' nowrap='nowrap'>\n";
+		echo "<td class='" . $destination_caller_id_name_cell . "' valign='top' align='left' nowrap='nowrap'>\n";
 		echo "	".$text['label-destination_caller_id_name']."\n";
 		echo "</td>\n";
 		echo "<td class='vtable' align='left'>\n";
-		echo "	<input class='formfld' type='text' name='destination_caller_id_name' maxlength='255' value=\"".escape($destination_caller_id_name)."\">\n";
-		echo "<br />\n";
+		echo "	<input class='formfld' type='text' name='destination_caller_id_name' maxlength='255' value=\"".escape($destination_caller_id_name)."\" ". $destination_caller_id_name_required.">\n";
+		echo "<br />\n";	
 		echo $text['description-destination_caller_id_name']."\n";
 		echo "</td>\n";
 		echo "</tr>\n";
@@ -1820,11 +1962,11 @@
 	//caller id number
 	if (permission_exists('destination_caller_id_number')) {
 		echo "<tr id='tr_caller_id_number'>\n";
-		echo "<td class='vncell' valign='top' align='left' nowrap='nowrap'>\n";
+		echo "<td class='" . $destination_caller_id_number_cell . "' valign='top' align='left' nowrap='nowrap'>\n";
 		echo "	".$text['label-destination_caller_id_number']."\n";
 		echo "</td>\n";
 		echo "<td class='vtable' align='left'>\n";
-		echo "	<input class='formfld' type='number' name='destination_caller_id_number' maxlength='255' min='0' step='1' value=\"".escape($destination_caller_id_number)."\">\n";
+		echo "	<input class='formfld' type='text' name='destination_caller_id_number' maxlength='255' value=\"".escape($destination_caller_id_number)."\" ". $destination_caller_id_number_required.">\n";
 		echo "<br />\n";
 		echo $text['description-destination_caller_id_number']."\n";
 		echo "</td>\n";
@@ -1873,6 +2015,7 @@
 				echo "	<input class='formfld' type='text' name=\"destination_conditions[$x][condition_expression]\" id='destination_conditions' maxlength='255' value=\"".escape($row['condition_expression'] ?? '')."\">\n";
 				echo "	<br />\n";
 				echo $destination->select('dialplan', "destination_conditions[$x][condition_action]", $row['condition_app'].':'.$row['condition_data'])."<br />\n";
+				echo "	<textarea class='formfld' style='width: 200px;' name=\"destination_conditions[$x][condition_description]\" id='destination_conditions' maxlength='255' placeholder='".$text['label-description']."'>".escape($row['condition_description'] ?? '')."</textarea><br />\n";
 				if (!empty($row['condition_app'])) {
 					echo "	<br />\n";
 				}

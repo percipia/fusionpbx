@@ -17,7 +17,7 @@
 
 	The Initial Developer of the Original Code is
 	Mark J Crane <markjcrane@fusionpbx.com>
-	Portions created by the Initial Developer are Copyright (C) 2022-2025
+	Portions created by the Initial Developer are Copyright (C) 2022-2026
 	the Initial Developer. All Rights Reserved.
 
 	Contributor(s):
@@ -44,6 +44,11 @@
 
 //additional includes
 	require_once "resources/check_auth.php";
+	require_once __DIR__ . "/resources/classes/widget_image.php";
+
+//the widget images are stored in columns that a schema upgrade adds, detect them before use
+	$has_icon_image_column = $database->column_exists('v_dashboard_widgets', 'widget_icon_image');
+	$has_background_image_column = $database->column_exists('v_dashboard_widgets', 'widget_background_image');
 
 //disable login message
 	if (isset($_GET['msg']) && $_GET['msg'] == 'dismiss') {
@@ -83,8 +88,7 @@
 	}
 	$sql .= "order by case when domain_uuid = :domain_uuid then 0 else 1 end ";
 	$parameters['domain_uuid'] = $_SESSION['domain_uuid'];
-	$result = $database->select($sql, $parameters ?? null, 'all');
-	$dashboard_uuid = $result[0]['dashboard_uuid'] ?? null;
+	$dashboard_uuid = $database->select($sql, $parameters ?? null, 'column');
 	unset($sql, $parameters);
 
 //get the list
@@ -95,6 +99,7 @@
 	$sql .= "widget_path, ";
 	$sql .= "widget_icon, ";
 	$sql .= "widget_icon_color, ";
+	if ($has_icon_image_column) { $sql .= "widget_icon_image, "; }
 	$sql .= "widget_url, ";
 	$sql .= "widget_target, ";
 	$sql .= "widget_width, ";
@@ -114,6 +119,7 @@
 	$sql .= "widget_background_color, ";
 	$sql .= "widget_background_color_hover, ";
 	$sql .= "widget_detail_background_color, ";
+	if ($has_background_image_column) { $sql .= "widget_background_image, "; }
 	$sql .= "widget_background_gradient_style, ";
 	$sql .= "widget_background_gradient_angle, ";
 	$sql .= "widget_column_span, ";
@@ -229,6 +235,10 @@
 	echo "	Chart.defaults.plugins.legend.display = false;\n";
 	echo "</script>\n";
 
+//widget image settings
+	$widget_icon_size = $settings->get('theme', 'dashboard_widget_icon_size', '48px');
+	$widget_background_size = $settings->get('theme', 'dashboard_widget_background_size', 'cover');
+
 //determine initial state all button to display
 	$expanded_all = true;
 	if (!empty($widgets)) {
@@ -250,8 +260,8 @@
 		echo button::create(['type'=>'submit','label'=>$text['button-save'],'icon'=>$settings->get('theme', 'button_icon_save'),'id'=>'btn_save','name'=>'btn_save','style'=>'display: none; margin-left: 15px;']);
 	}
 	echo "<span id='expand_contract'>\n";
-		echo button::create(['type'=>'button','label'=>$text['button-expand_all'],'icon'=>$settings->get('theme', 'button_icon_expand'),'id'=>'btn_expand','name'=>'btn_expand','style'=>($expanded_all ? 'display: none;' : null),'onclick'=>"$('.hud_details').slideDown('fast'); $(this).hide(); $('#btn_contract').show(); toggle_grid_row_span_all();"]);
-		echo button::create(['type'=>'button','label'=>$text['button-collapse_all'],'icon'=>$settings->get('theme', 'button_icon_contract'),'id'=>'btn_contract','name'=>'btn_contract','style'=>(!$expanded_all ? 'display: none;' : null),'onclick'=>"$('.hud_details').slideUp('fast'); $(this).hide(); $('#btn_expand').show(); toggle_grid_row_span_all();"]);
+		echo button::create(['type'=>'button','label'=>$text['button-expand_all'],'icon'=>$settings->get('theme', 'button_icon_expand'),'id'=>'btn_expand','name'=>'btn_expand','style'=>($expanded_all ? 'display: none;' : null),'onclick'=>"ui_effects.slide_down_all('.hud_details', 200); this.style.display = 'none'; document.getElementById('btn_contract').style.display = ''; toggle_grid_row_span_all();"]);
+		echo button::create(['type'=>'button','label'=>$text['button-collapse_all'],'icon'=>$settings->get('theme', 'button_icon_contract'),'id'=>'btn_contract','name'=>'btn_contract','style'=>(!$expanded_all ? 'display: none;' : null),'onclick'=>"ui_effects.slide_up_all('.hud_details', 200); this.style.display = 'none'; document.getElementById('btn_expand').style.display = ''; toggle_grid_row_span_all();"]);
 	echo "</span>\n";
 	if (permission_exists('dashboard_edit')) {
 		echo button::create(['type'=>'button','label'=>$text['button-edit'],'icon'=>$settings->get('theme', 'button_icon_edit'),'id'=>'btn_edit','name'=>'btn_edit','style'=>'margin-left: 15px;','onclick'=>"edit_mode('on');"]);
@@ -310,7 +320,7 @@ div.hud_chart {
 	padding-top: 7px;
 }
 
-/* dashboard settings */
+/* Dashboard Settings */
 <?php
 foreach ($widgets as $row) {
 	$widget_id = 'id_'.md5(preg_replace('/[^-A-Fa-f0-9]/', '', $row['dashboard_widget_uuid']));
@@ -328,6 +338,16 @@ foreach ($widgets as $row) {
 		echo "}\n";
 		echo "#".$widget_id." .hud_chart {\n";
 		echo "	padding-top: 0;\n";
+		echo "}\n";
+	}
+	if ($row['widget_details_state'] != "expanded") {
+		echo "#".$widget_id." .hud_details {\n";
+		echo "	display: none;\n";
+		echo "}\n";
+	}
+	if ($row['widget_details_state'] == "hidden" || $row['widget_details_state'] == "disabled") {
+		echo "#".$widget_id." .hud_expander {\n";
+		echo "	display: none;\n";
 		echo "}\n";
 	}
 	if (!empty($row['widget_label_text_color']) || !empty($row['widget_label_background_color'])) {
@@ -397,6 +417,13 @@ foreach ($widgets as $row) {
 		}
 		echo "}\n";
 	}
+	//images uploaded for the widget, used instead of the icon and the background color
+	$icon_image = $row['widget_icon_image'] ?? '';
+	$background_image = $row['widget_background_image'] ?? '';
+	if ($row['widget_path'] != 'dashboard/icon' && $row['widget_chart_type'] != 'icon') {
+		$icon_image = null; //an icon image is only used where an icon is drawn
+	}
+	echo widget_image::css($widget_id, $icon_image, $background_image, ['icon_size' => $widget_icon_size, 'background_size' => $widget_background_size]);
 	if ($row['widget_path'] == "dashboard/icon") {
 		echo "#".$widget_id." div.hud_content,\n";
 		echo "#".$widget_id." span.hud_title,\n";
@@ -417,9 +444,19 @@ foreach ($widgets as $row) {
 			echo "	line-height: 0;\n";
 			echo "	font-size: 24pt;\n";
 			echo "}\n";
-			echo "#".$widget_id." > .hud_box > .hud_content > .hud_chart {\n";
-			echo "	height: 54px;\n";
-			echo "	width: 180px;\n";
+			echo "#".$widget_id.":has(canvas) span.hud_title {\n";
+			echo "	width: initial;\n";
+			echo "	height: 100%;\n";
+			echo "	padding: 25px 5px 0 0;\n";
+			echo "}\n";
+			echo "#".$widget_id.":has(canvas) > .hud_box > .hud_content {\n";
+			echo "	justify-content: center;\n";
+			echo "	align-items: center;\n";
+			echo "}\n";
+			echo "#".$widget_id." > .hud_box > .hud_content > .hud_chart:has(canvas) {\n";
+			echo "	height: 84px; !important;\n";
+			echo "	width: 200px !important;\n";
+			echo "	max-width: 55%;\n";
 			echo "	padding-top: 0;\n";
 			echo "}\n";
 			break;
@@ -457,7 +494,7 @@ foreach ($widgets as $row) {
 		echo "#".$widget_id." {\n";
 		echo "	grid-row: span ".$row_span.";\n";
 		echo "}\n";
-		echo "#".$widget_id.".expanded {\n";
+		echo "#".$widget_id.".details_expanded {\n";
 		echo "	grid-row: span ".$expanded_row_span.";\n";
 		echo "}\n";
 	}
@@ -474,7 +511,7 @@ foreach ($widgets as $row) {
 }
 ?>
 
-/* Screen smaller than 575px? 1 columns */
+/* Screen smaller than 575px? 1 column */
 @media (max-width: 575px) {
 	.widgets { grid-template-columns: repeat(1, minmax(100px, 1fr)); }
 	.col-num { grid-column: span 1; }
@@ -484,12 +521,6 @@ foreach ($widgets as $row) {
 			if (!empty($row['widget_column_span'])) {
 				echo "#".$widget_id." {\n";
 				echo "	grid-column: span 1;\n";
-				echo "}\n";
-			}
-			if ($row['widget_details_state'] == "hidden" || $row['widget_details_state'] == "disabled") {
-				echo "#".$widget_id." .hud_box .hud_expander, \n";
-				echo "#".$widget_id." .hud_box .hud_details {\n";
-				echo "	display: none;\n";
 				echo "}\n";
 			}
 		}
@@ -506,22 +537,6 @@ foreach ($widgets as $row) {
 			if ($row['widget_column_span'] > 2) {
 				echo "#".$widget_id." {\n";
 				echo "	grid-column: span 2;\n";
-				echo "}\n";
-			}
-			if ($row['widget_details_state'] == "expanded") {
-				echo "#".$widget_id." .hud_box .hud_details {\n";
-				echo "	display: block;\n";
-				echo "}\n";
-			}
-			if ($row['widget_details_state'] == "contracted") {
-				echo "#".$widget_id." .widget .hud_box .hud_details {\n";
-				echo "	display: none;\n";
-				echo "}\n";
-			}
-			if ($row['widget_details_state'] == "hidden" || $row['widget_details_state'] == "disabled") {
-				echo "#".$widget_id." .hud_box .hud_expander, \n";
-				echo "#".$widget_id." .hud_box .hud_details {\n";
-				echo "	display: none;\n";
 				echo "}\n";
 			}
 		}
@@ -570,6 +585,7 @@ foreach ($widgets as $row) {
 
 <script>
 
+// Widget details expand button
 document.addEventListener('click', function(event) {
 	let hud_content = event.target.closest('.hud_content');
 	let hud_expander = event.target.closest('.hud_expander');
@@ -577,7 +593,7 @@ document.addEventListener('click', function(event) {
 	if (hud_content || hud_expander) {
 		let widget = event.target.closest('div.widget, div.child_widget');
 
-		if (widget.classList.contains('disabled')) {
+		if (widget.classList.contains('details_disabled')) {
 			return;
 		}
 
@@ -590,34 +606,34 @@ document.addEventListener('click', function(event) {
 function toggle_grid_row_span(widget_id) {
 	let widget = document.getElementById(widget_id);
 
-	if (widget.classList.contains('expanded')) {
-		widget.classList.remove('expanded');
+	if (widget.classList.contains('details_expanded')) {
+		widget.classList.remove('details_expanded');
 	}
 	else {
-		widget.classList.add('expanded');
+		widget.classList.add('details_expanded');
 	}
 }
 
 let first_toggle = false;
 
 function toggle_grid_row_span_all() {
-	const widgets = document.querySelectorAll('div.widget, div.child_widget');
+	const widgets = document.querySelectorAll('div.widget');
 
 	widgets.forEach(widget => {
-		if (widget.classList.contains('disabled')) {
+		if (widget.classList.contains('details_disabled')) {
 			return;
 		}
 
-		if (!first_toggle && widget.classList.contains('expanded')) {
+		if (!first_toggle && widget.classList.contains('details_expanded')) {
 			return;
 		}
 
-		if (widget.classList.contains('expanded') || widget.getAttribute('data-expanded-all') === 'true') {
-			widget.classList.remove('expanded');
+		if (widget.classList.contains('details_expanded') || widget.getAttribute('data-expanded-all') === 'true') {
+			widget.classList.remove('details_expanded');
 			widget.setAttribute('data-expanded-all', 'false');
 		}
 		else {
-			widget.classList.add('expanded');
+			widget.classList.add('details_expanded');
 			widget.setAttribute('data-expanded-all', 'true');
 		}
 	});
@@ -625,14 +641,15 @@ function toggle_grid_row_span_all() {
 	first_toggle = true;
 }
 
+// Automatically update parent widget height and row span based on content and window size
 function update_parent_height() {
-	const parent_widgets = document.querySelectorAll('.parent_widget');
+	const parent_widgets = document.querySelectorAll('.parent_widget > .hud_box > .hud_content');
 
 	parent_widgets.forEach(parent_widget => {
 		if (!parent_widget.dataset.originalHeight) {
 			parent_widget.dataset.originalHeight = parseFloat(window.getComputedStyle(parent_widget).height.replace('px', ''));
 		}
-		const widget = parent_widget.closest('.widget');
+		const widget = parent_widget.closest('.parent_widget');
 		const row_gap = parseInt(window.getComputedStyle(document.documentElement).getPropertyValue('--grid-gap').replace('px', ''));
 		const row_height = parseInt(window.getComputedStyle(document.documentElement).getPropertyValue('--row-height').replace('px', ''));
 		const original_row_span = parseInt(window.getComputedStyle(widget).getPropertyValue('--row-span').replace('span ', ''));
@@ -659,7 +676,10 @@ window.addEventListener('resize', update_parent_height);
 
 <?php
 
-//include the dashboards
+// Define the global variables
+	global $widget_chart_type;
+
+//include the widgets
 	echo "<div class='widgets' id='widgets' style='padding: 0 5px;'>\n";
 	$x = 0;
 	foreach ($widgets as $row) {
@@ -719,10 +739,41 @@ window.addEventListener('resize', update_parent_height);
 		$widget_path_name = $widget_path_array[1];
 		$path_array = glob(dirname(__DIR__, 2).'/*/'.$application_name.'/resources/dashboard/'.$widget_path_name.'.php');
 
-		echo "<div class='widget ".$widget_details_state."' id='".$widget_id."' ".($widget_path == 'dashboard/parent' ? "data-is-parent='true'" : null)." draggable='false'>\n";
-		if (file_exists($path_array[0])) {
-			include $path_array[0];
+		// Widget class
+		$widget_class = ($widget_path == 'dashboard/parent' ? 'parent_widget' : 'widget');
+
+		//save the container values, included widgets share this scope and change these variables
+		$container_class = $widget_class;
+		$container_details_state = $widget_details_state;
+		$container_id = $widget_id;
+
+		//render the widget to a buffer, widgets return without output when the user lacks permission
+		$widget_html = '';
+		if (!empty($path_array[0]) && file_exists($path_array[0])) {
+			$ob_level = ob_get_level();
+			try {
+				ob_start();
+				include $path_array[0];
+				$widget_html = ob_get_clean();
+			}
+			catch (\Throwable $e) {
+				//discard any partial output from the failed widget, including buffers it opened
+				while (ob_get_level() > $ob_level) {
+					ob_end_clean();
+				}
+				//fail silently so a single broken widget can't break the entire dashboard
+				error_log("dashboard widget failed: ".$path_array[0]." - ".$e->getMessage());
+				$widget_html = '';
+			}
 		}
+
+		//skip the container when nothing was rendered, prevents empty spots in the grid
+		if (trim((string) $widget_html) === '') {
+			continue;
+		}
+
+		echo "<div class='".$container_class." details_".$container_details_state." draggable' id='".$container_id."' draggable='false'>\n";
+		echo $widget_html;
 		echo "</div>\n";
 
 		$x++;
@@ -742,20 +793,24 @@ window.addEventListener('resize', update_parent_height);
 			user-select: none;
 		}
 
-		div.widget.editable {
-			cursor: move;
+		.editable {
+  			position: relative;
+			cursor: grab;
 		}
 
 		.hud_box.editable {
 			transition: 0.2s;
-			border: 1px dashed rgba(0,0,0,0.4);
+			border: 1px dashed rgba(0,0,0,0.3);
 		}
 
 		.hud_box.editable:hover {
 			box-shadow: 0 5px 10px rgba(0,0,0,0.2);
-			border: 1px dashed rgba(0,0,0,0.4);
-			transform: scale(1.03, 1.03);
+			border: 1px dashed rgba(0,0,0,0.3);
 			transition: 0.2s;
+		}
+
+		.widget > .hud_box.editable:hover {
+			transform: scale(1.03, 1.03);
 		}
 
 		.hud_box .hud_box.editable:hover {
@@ -772,57 +827,65 @@ window.addEventListener('resize', update_parent_height);
 			<?php unset($br); ?>
 			opacity: 0.2;
 		}
+
+		.widget_edit_actions {
+			z-index: 999;
+			position: absolute;
+			top: 0;
+			right: 0;
+			background: #ffffff75;
+			backdrop-filter: blur(5px);
+			border-bottom-left-radius: 5px;
+			overflow: hidden;
+			color: #000000aa;
+		}
+
+		.widget_edit_actions i {
+			padding: 8px 12px;
+			background: #00000020;
+			font-size: 16px;
+		}
 		</style>
 
 		<script>
 		const widgets = document.getElementById('widgets');
 		let sortable;
 
-		//make widgets draggable
 		function edit_mode(state) {
 
 			if (state == 'on') {
-				$('span#expand_contract, #btn_edit, #btn_add').hide();
-				$('.hud_box').addClass('editable');
-				$('#btn_back, #btn_save').show();
-				$('div.widget').attr('draggable',true).addClass('editable');
-				$('div.child_widget').attr('draggable',true).addClass('editable');
+				ui_helpers.set_display_all('span#expand_contract, #btn_edit, #btn_add', 'none');
+				ui_helpers.toggle_class_all('.hud_box', 'editable', true);
+				ui_helpers.set_display_all('#btn_back, #btn_save', '');
+				ui_helpers.set_draggable_all('div.widget, div.parent_widget', true);
+				ui_helpers.toggle_class_all('div.widget, div.parent_widget', 'editable', true);
+				ui_helpers.set_draggable_all('div.child_widget', true);
+				ui_helpers.toggle_class_all('div.child_widget', 'editable', true);
 
-				function update_widget_order() {
-					let widget_ids_list = [];
-					let order = 10;
+				// Widget edit actions
+				document.querySelectorAll('.parent_widget > .hud_box').forEach(widget => {
+					const container = document.createElement('div');
+					container.className = 'widget_edit_actions';
 
-					widgets.querySelectorAll(':scope > div.widget[id]').forEach(widget => {
-						const widget_id = widget.id;
+					// Drag handle
+					const grip_icon = document.createElement('i');
+					grip_icon.className = 'fa-solid fa-grip-lines';
 
-						//add the widgets to the list
-						widget_ids_list.push(`${widget_id}|null|${order}`);
-						order += 10;
+					container.appendChild(grip_icon);
+					widget.prepend(container);
+				});
 
-						//add the nested widgets to the list
-						const nested_container = widget.querySelector('.parent_widget');
-						if (nested_container) {
-							nested_container.querySelectorAll(':scope > div.child_widget[id]').forEach(nested => {
-								const child_id = nested.id;
-								widget_ids_list.push(`${child_id}|${widget_id}|${order}`);
-								order += 10;
-							});
-						}
-					});
-
-					document.getElementById('widget_order').value = widget_ids_list;
-				}
-
+				// Make widgets draggable
 				sortable = Sortable.create(widgets, {
 					group: {
 						name: 'shared',
 						pull: function(to, from, dragEl) {
-							return !dragEl.hasAttribute('data-is-parent');
+							return !dragEl.classList.contains('parent_widget');
 						},
 						put: true,
 					},
 					animation: 150,
-					draggable: '.widget',
+					draggable: '.draggable',
 					preventOnFilter: true,
 					ghostClass: 'ghost',
 					onSort: update_widget_order,
@@ -843,7 +906,7 @@ window.addEventListener('resize', update_parent_height);
 					},
 				});
 
-				document.querySelectorAll('.parent_widget').forEach(function(container) {
+				document.querySelectorAll('.parent_widget > .hud_box > .hud_content').forEach(function(container) {
 					Sortable.create(container, {
 						group: {
 							name: 'shared',
@@ -851,7 +914,7 @@ window.addEventListener('resize', update_parent_height);
 								return true;
 							},
 							put: function(to, from, dragEl) {
-								return !dragEl.hasAttribute('data-is-parent');
+								return !dragEl.classList.contains('parent_widget');
 							},
 						},
 						animation: 150,
@@ -882,18 +945,44 @@ window.addEventListener('resize', update_parent_height);
 					});
 				});
 
+				function update_widget_order() {
+					let widget_ids_list = [];
+					let order = 10;
+
+					widgets.querySelectorAll(':scope > div.widget[id], :scope > div.parent_widget[id]').forEach(widget => {
+						const widget_id = widget.id;
+
+						//add the widgets to the list
+						widget_ids_list.push(`${widget_id}|null|${order}`);
+						order += 10;
+
+						//add the nested widgets to the list
+						const nested_container = widget.querySelector('.parent_widget > .hud_box > .hud_content');
+						if (nested_container) {
+							nested_container.querySelectorAll(':scope > div.child_widget[id]').forEach(nested => {
+								const child_id = nested.id;
+								widget_ids_list.push(`${child_id}|${widget_id}|${order}`);
+								order += 10;
+							});
+						}
+					});
+
+					document.getElementById('widget_order').value = widget_ids_list;
+				}
 			}
 			else { // off
+				ui_helpers.set_draggable_all('div.widget, div.parent_widget, div.child_widget', false);
+				ui_helpers.toggle_class_all('div.widget, div.parent_widget, div.child_widget', 'editable', false);
+				ui_helpers.toggle_class_all('.hud_box', 'editable', false);
+				ui_helpers.set_display_all('#btn_back, #btn_save', 'none');
+				ui_helpers.set_display_all('span#expand_contract, #btn_edit, #btn_add', '');
 
-				$('div.widget').attr('draggable',false).removeClass('editable');
-				$('div.child_widget').attr('draggable',false).removeClass('editable');
-				$('.hud_box').removeClass('editable');
-				$('#btn_back, #btn_save').hide();
-				$('span#expand_contract, #btn_edit, #btn_add').show();
+				document.querySelectorAll('.widget_edit_actions').forEach(element => element.remove());
 
 				sortable.option('disabled', true);
-				document.querySelectorAll('.parent_widget').forEach(el => {
-				const nested_sortable = Sortable.get(el);
+				document.querySelectorAll('.parent_widget > .hud_box > .hud_content').forEach(element => {
+					const nested_sortable = Sortable.get(element);
+
 					if (nested_sortable) {
 						nested_sortable.option('disabled', true);
 					}

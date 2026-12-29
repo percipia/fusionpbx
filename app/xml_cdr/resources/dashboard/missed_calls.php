@@ -4,13 +4,9 @@
 	require_once  dirname(__DIR__, 4) . "/resources/require.php";
 	require_once "resources/check_auth.php";
 
-//check permisions
-	if (permission_exists('xml_cdr_view')) {
-		//access granted
-	}
-	else {
-		echo "access denied";
-		exit;
+//check permissions
+	if (!permission_exists('xml_cdr_view')) {
+		return;
 	}
 
 //convert to a key
@@ -68,6 +64,7 @@
 			$x = 0;
 			foreach ($assigned_extensions as $assigned_extension_uuid => $assigned_extension) {
 				$sql_where_array[] = "extension_uuid = :assigned_extension_uuid_".$x;
+				//$sql_where_array[] = "exists (select 1 from v_xml_cdr_extensions as xe where xe.xml_cdr_uuid = v_xml_cdr.xml_cdr_uuid and xe.extension_uuid = :assigned_extension_uuid_". $x . ")";
 				$sql_where_array[] = "destination_number = :destination_number_".$x;
 				$parameters['assigned_extension_uuid_'.$x] = $assigned_extension_uuid;
 				$parameters['destination_number_'.$x] = $assigned_extension;
@@ -100,7 +97,7 @@
 //missed calls
 	echo "<div class='hud_box'>\n";
 
-	echo "<div class='hud_content' ".($widget_details_state == "disabled" ?: "onclick=\"$('#hud_missed_calls_details').slideToggle('fast');\"").">\n";
+	echo "<div class='hud_content' ".($widget_details_state == "disabled" ?: "onclick=\"ui_effects.slide_toggle('hud_missed_calls_details', 200);\"").">\n";
 	echo "	<span class='hud_title'><a onclick=\"document.location.href='".PROJECT_PATH."/app/xml_cdr/xml_cdr.php?call_result=missed'\">".escape($widget_label)."</a></span>";
 
 	if ($widget_chart_type == "doughnut") {
@@ -109,7 +106,7 @@
 		<div class='hud_chart'><canvas id='missed_calls_chart'></canvas></div>
 
 		<script>
-			const missed_calls_chart = new Chart(
+			window.missed_calls_chart = new Chart(
 				document.getElementById('missed_calls_chart').getContext('2d'),
 				{
 					type: 'doughnut',
@@ -117,11 +114,11 @@
 						datasets: [{
 							data: ['<?php echo $num_rows; ?>', 0.00001],
 							backgroundColor: [
-								'<?php echo ($settings->get('theme', 'dashboard_missed_calls_chart_main_color') ?? '#ea4c46'); ?>',
-								'<?php echo ($settings->get('theme', 'dashboard_missed_calls_chart_sub_color') ?? '#d4d4d4'); ?>'
+								<?php echo json_encode((string) ($settings->get('theme', 'dashboard_missed_calls_chart_main_color') ?? '#ea4c46'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>,
+								<?php echo json_encode((string) ($settings->get('theme', 'dashboard_missed_calls_chart_sub_color') ?? '#d4d4d4'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>
 							],
-							borderColor: '<?php echo $settings->get('theme', 'dashboard_chart_border_color'); ?>',
-							borderWidth: '<?php echo $settings->get('theme', 'dashboard_chart_border_width'); ?>',
+							borderColor: <?php echo json_encode((string) ($settings->get('theme', 'dashboard_chart_border_color')), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>,
+							borderWidth: <?php echo json_encode((string) ($settings->get('theme', 'dashboard_chart_border_width')), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>,
 						}]
 					},
 					options: {
@@ -138,13 +135,16 @@
 							ctx.font = chart_text_size + ' ' + chart_text_font;
 							ctx.textBaseline = 'middle';
 							ctx.textAlign = 'center';
-							ctx.fillStyle = '<?php echo $widget_number_text_color; ?>';
+							ctx.fillStyle = <?php echo json_encode((string) ($widget_number_text_color), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>;
 							ctx.fillText(options.text, width / 2, top + (height / 2));
 							ctx.save();
 						}
 					}]
 				}
 			);
+			if (window.missed_calls_chart.tooltip) {
+				window.missed_calls_chart.tooltip._chart = window.missed_calls_chart;
+			}
 		</script>
 		<?php
 	}
@@ -184,7 +184,7 @@
 
 			foreach ($result as $index => $row) {
 				$start_date_time = str_replace('/0','/', ltrim($row['start_date_time'], '0'));
-				if (!empty($_SESSION['domain']['time_format']) && $settings->get('domain', 'time_format') == '12h') {
+				if ($settings->get('domain', 'time_format', '12h') == '12h') {
 					$start_date_time = str_replace(' 0',' ', $start_date_time);
 				}
 				//set click-to-call variables
@@ -207,11 +207,11 @@
 				if ($theme_cdr_images_exist) {
 					$call_result = $row['status'];
 					if (isset($row['direction'])) {
-						echo "	<img src='".PROJECT_PATH."/themes/".$settings->get('domain', 'template', 'default')."/images/icon_cdr_".$row['direction']."_".$call_result.".png' width='16' style='border: none;' title='".$text['label-'.$row['direction']].": ".$text['label-'.$call_result]."'>\n";
+						echo "	<img src='".PROJECT_PATH."/themes/".$settings->get('domain', 'template', 'default')."/images/icon_cdr_".escape($row['direction'])."_".escape($call_result).".png' width='16' style='border: none;' title='".$text['label-'.$row['direction']].": ".$text['label-'.$call_result]."'>\n";
 					}
 				}
 				echo "</td>\n";
-				echo "<td valign='top' class='".$row_style[$c]." hud_text' nowrap='nowrap'><a href='javascript:void(0);' ".(($row['caller_id_name'] != '') ? "title=\"".$row['caller_id_name']."\"" : null).">".((is_numeric($row['caller_id_number'])) ? format_phone($row['caller_id_number']) : $row['caller_id_number'])."</td>\n";
+				echo "<td valign='top' class='".$row_style[$c]." hud_text' nowrap='nowrap'><a href='javascript:void(0);' ".(($row['caller_id_name'] != '') ? "title=\"".escape($row['caller_id_name'])."\"" : null).">".((is_numeric($row['caller_id_number'])) ? escape(format_phone($row['caller_id_number'])) : escape($row['caller_id_number']))."</td>\n";
 				echo "<td valign='top' class='".$row_style[$c]." hud_text' nowrap='nowrap'>".$start_date_time."</td>\n";
 				echo "</tr>\n";
 				$c = ($c) ? 0 : 1;
@@ -224,7 +224,7 @@
 		echo "</div>";
 		//$n++;
 
-		echo "<span class='hud_expander' onclick=\"$('#hud_missed_calls_details').slideToggle('fast');\"><span class='fas fa-ellipsis-h'></span></span>";
+		echo "<span class='hud_expander' onclick=\"ui_effects.slide_toggle('hud_missed_calls_details', 200);\"><span class='fas fa-ellipsis-h'></span></span>";
 	}
 	echo "</div>\n";
 

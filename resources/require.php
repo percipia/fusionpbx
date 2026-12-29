@@ -89,11 +89,9 @@
 
 //security headers
 	if (!defined('STDIN') && session_status() === PHP_SESSION_NONE) {
-		header("X-Frame-Options: SAMEORIGIN");
-		header("Content-Security-Policy: frame-ancestors 'self';");
+		header("Content-Security-Policy: frame-ancestors 'self' ".$config->get('security.header.content_security_policy.frame_ancestors').";");
 		header("X-Content-Type-Options: nosniff");
 		header("Referrer-Policy: strict-origin-when-cross-origin");
-		//header("Strict-Transport-Security: max-age=63072000; includeSubDomains; preload");
 	}
 
 //start the session if not using the command line
@@ -117,8 +115,8 @@
 		}
 
 		//get the domain_uuid from the database
-		$sql = "select domain_uuid from v_domains \n";
-		$sql .= "where domain_name = :domain_name \n";
+		$sql = "select domain_uuid, domain_name from v_domains \n";
+		$sql .= "where lower(domain_name) = lower(:domain_name) \n";
 		$parameters['domain_name'] = $domain_name;
 		$row = $database->select($sql, $parameters, 'row');
 		$domain_uuid = '';
@@ -126,7 +124,8 @@
 			$domain_uuid = $row['domain_uuid'];
 			if (session_status() === PHP_SESSION_ACTIVE) {
 				$_SESSION['domain_uuid'] = $domain_uuid;
-				$_SESSION['domain_name'] = $domain_name;
+				//store the domain name proven to exist in v_domains rather than the host supplied by the client
+				$_SESSION['domain_name'] = $row['domain_name'];
 			}
 		}
 		unset($parameters, $row);
@@ -147,11 +146,6 @@
 		require_once __DIR__ . '/switch.php';
 	}
 
-//change language on the fly - for translate tool (if available)
-	//if (!defined('STDIN') && isset($_REQUEST['view_lang_code']) && ($_REQUEST['view_lang_code']) != '') {
-	//	$_SESSION['domain']['language']['en-us'] = $_REQUEST['view_lang_code'];
-	//}
-
 //change the domain
 	if (!empty($_GET["domain_uuid"]) && is_uuid($_GET["domain_uuid"]) && !empty($_GET["domain_change"]) && $_GET["domain_change"] == "true" && permission_exists('domain_select')) {
 
@@ -160,10 +154,8 @@
 				include_once "app/domains/domains.php";
 			}
 
-		//update the domain session variables
+		//get the requested domain uuid
 			$domain_uuid = $_GET["domain_uuid"];
-			$_SESSION["previous_domain_uuid"] = $_SESSION['domain_uuid'];
-			$_SESSION['domain_uuid'] = $domain_uuid;
 
 		//get the domain details
 			$sql = "select * from v_domains ";
@@ -176,7 +168,39 @@
 			}
 			unset($sql, $domains);
 
-		//update the domain session variables
+		//validate the domain change - the domain must exist in v_domains
+			if (empty($_SESSION['domains'][$domain_uuid]['domain_name'])) {
+				die("invalid domain");
+			}
+
+		//a user without domain_all is limited to their own domain and the domains below it
+		//in the parent child tree, the relationship comes from the domains view defined in
+		//core/domains/resources/database/views/domains.php
+			if (!permission_exists('domain_all') && !empty($_SESSION['user']['domain_uuid'])) {
+				$domain_change_allowed = false;
+				$sql = "select count(*) from view_domains ";
+				$sql .= "where domain_uuid = :domain_uuid ";
+				$sql .= "and :user_domain_uuid = any(domain_uuid_path) ";
+				$parameters['domain_uuid'] = $domain_uuid;
+				$parameters['user_domain_uuid'] = $_SESSION['user']['domain_uuid'];
+				if ((int) $database->select($sql, $parameters, 'column') > 0) {
+					$domain_change_allowed = true;
+				}
+				unset($sql, $parameters);
+
+				//when the view has not been created yet only the user's own domain is allowed
+				if (!$domain_change_allowed && $_SESSION['user']['domain_uuid'] === $domain_uuid) {
+					$domain_change_allowed = true;
+				}
+
+				if (!$domain_change_allowed) {
+					die("invalid domain");
+				}
+			}
+
+		//update the domain session variables from the domain proven to exist
+			$_SESSION["previous_domain_uuid"] = $_SESSION['domain_uuid'];
+			$_SESSION['domain_uuid'] = $domain_uuid;
 			$_SESSION["domain_name"] = $_SESSION['domains'][$domain_uuid]['domain_name'];
 			$_SESSION["context"] = $_SESSION["domain_name"];
 

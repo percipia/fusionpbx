@@ -17,7 +17,7 @@
 
  The Initial Developer of the Original Code is
  Mark J Crane <markjcrane@fusionpbx.com>
- Portions created by the Initial Developer are Copyright (C) 2008-2023
+ Portions created by the Initial Developer are Copyright (C) 2008-2026
  the Initial Developer. All Rights Reserved.
 
  Contributor(s):
@@ -71,15 +71,25 @@
 		$domain_uuid = $_GET["domain_uuid"];
 	}
 
+//set the domain to the current domain when not provided, a domain other than the current one
+//requires the domain_select permission and must exist in the session domain list
+	if (empty($domain_uuid) || !is_uuid($domain_uuid)) {
+		$domain_uuid = $_SESSION['domain_uuid'] ?? '';
+	}
+	if ($domain_uuid != ($_SESSION['domain_uuid'] ?? '') && (!permission_exists('domain_select') || empty($_SESSION['domains'][$domain_uuid]))) {
+		echo "access denied";
+		exit;
+	}
+
 //get http post variables and set them to php variables
 	if (!empty($_POST)) {
-		$domain_setting_category = strtolower($_POST["domain_setting_category"]);
-		$domain_setting_subcategory = strtolower($_POST["domain_setting_subcategory"]);
-		$domain_setting_name = strtolower($_POST["domain_setting_name"]);
-		$domain_setting_value = $_POST["domain_setting_value"];
-		$domain_setting_order = $_POST["domain_setting_order"];
-		$domain_setting_enabled = $_POST["domain_setting_enabled"];
-		$domain_setting_description = $_POST["domain_setting_description"];
+		$domain_setting_category = strtolower(is_string($_POST["domain_setting_category"] ?? null) ? $_POST["domain_setting_category"] : '');
+		$domain_setting_subcategory = strtolower(is_string($_POST["domain_setting_subcategory"] ?? null) ? $_POST["domain_setting_subcategory"] : '');
+		$domain_setting_name = strtolower(is_string($_POST["domain_setting_name"] ?? null) ? $_POST["domain_setting_name"] : '');
+		$domain_setting_value = is_string($_POST["domain_setting_value"] ?? null) ? $_POST["domain_setting_value"] : '';
+		$domain_setting_order = is_string($_POST["domain_setting_order"] ?? null) ? $_POST["domain_setting_order"] : '';
+		$domain_setting_enabled = is_string($_POST["domain_setting_enabled"] ?? null) ? $_POST["domain_setting_enabled"] : true;
+		$domain_setting_description = is_string($_POST["domain_setting_description"] ?? null) ? $_POST["domain_setting_description"] : '';
 	}
 
 //sanitize the variables
@@ -91,7 +101,7 @@
 	if (!empty($_POST) && empty($_POST["persistformvar"])) {
 
 		//get the domain setting uuid
-			if ($action == "update" && !empty($_POST["domain_setting_uuid"])) {
+			if ($action == "update" && is_uuid($_POST["domain_setting_uuid"] ?? '')) {
 				$domain_setting_uuid = $_POST["domain_setting_uuid"];
 			}
 
@@ -103,6 +113,21 @@
 				exit;
 			}
 
+		//verify the setting being updated belongs to the domain, the uuid comes from the request
+			if ($action == "update") {
+				$sql = "select domain_setting_uuid from v_domain_settings ";
+				$sql .= "where domain_uuid = :domain_uuid ";
+				$sql .= "and domain_setting_uuid = :domain_setting_uuid ";
+				$parameters['domain_uuid'] = $domain_uuid;
+				$parameters['domain_setting_uuid'] = $domain_setting_uuid;
+				$row = $database->select($sql, $parameters, 'row');
+				if (empty($row)) {
+					echo "access denied";
+					exit;
+				}
+				unset($sql, $parameters, $row);
+			}
+
 		//check for all required/authorized data
 			$msg = '';
 			if (empty($domain_setting_category) || (!empty($allowed_categories) && !in_array(strtolower($domain_setting_category), $allowed_categories))) { $msg .= $text['message-required'].$text['label-category']."<br>\n"; }
@@ -110,6 +135,8 @@
 			if (empty($domain_setting_name)) { $msg .= $text['message-required'].$text['label-type']."<br>\n"; }
 			//if (empty($domain_setting_value)) { $msg .= $text['message-required'].$text['label-value']."<br>\n"; }
 			if (empty($domain_setting_order)) { $msg .= $text['message-required'].$text['label-order']."<br>\n"; }
+			//validate the time zone against the list of supported identifiers before it is written to the dialplan
+			if ($domain_setting_category == "domain" && $domain_setting_subcategory == "time_zone" && $domain_setting_name == "name" && !empty($domain_setting_value) && !in_array($domain_setting_value, DateTimeZone::listIdentifiers(), true)) { $msg .= $text['message-required'].$text['label-value']."<br>\n"; }
 			//if (empty($domain_setting_description)) { $msg .= $text['message-required'].$text['label-description']."<br>\n"; }
 			if (!empty($msg) && empty($_POST["persistformvar"])) {
 				require_once "resources/header.php";
@@ -350,6 +377,7 @@
 	$domain_setting_name = $domain_setting_name ?? '';
 	$domain_setting_value = $domain_setting_value ?? '';
 	$domain_setting_order = $domain_setting_order ?? '';
+	$domain_setting_enabled = $domain_setting_enabled ?? true;
 	$domain_setting_description = $domain_setting_description ?? '';
 
 //create token
@@ -407,7 +435,7 @@
 		echo "	<input type='text' class='formfld' name='domain_setting_category' id='domain_setting_category' maxlength='255' value=\"".escape($domain_setting_category)."\">\n";
 	}
 	else {
-		echo "	<select class='formfld' name='domain_setting_category' id='domain_setting_category' onchange=\"$('#domain_setting_subcategory').trigger('focus');\">\n";
+		echo "	<select class='formfld' name='domain_setting_category' id='domain_setting_category' onchange=\"document.getElementById('domain_setting_subcategory').focus();\">\n";
 		echo "		<option value=''></option>\n";
 		if (!empty($allowed_categories)) {
 			foreach ($allowed_categories as $category) {
@@ -512,7 +540,7 @@
 		echo "		</select>\n";
 	}
 	elseif ($category == "domain" && $subcategory == "time_zone" && $name == "name" ) {
-		echo "		<select class='formfld' id='domain_setting_value' name='domain_setting_value' style=''>\n";
+		echo "		<select class='formfld searchable_select' id='domain_setting_value' name='domain_setting_value' style=''>\n";
 		echo "		<option value=''></option>\n";
 		//$list = DateTimeZone::listAbbreviations();
 		$time_zone_identifiers = DateTimeZone::listIdentifiers();
@@ -558,22 +586,16 @@
 		echo "    	<option value='12h' ".(($domain_setting_value == "12h") ? "selected='selected'" : null).">".$text['label-12-hour']."</option>\n";
 		echo "	</select>\n";
 	}
-	elseif ($category == "domain" && $subcategory == "setting_value_input_type" && $name == "text" ) {
-		echo "	<select class='formfld' id='domain_setting_value' name='domain_setting_value'>\n";
-		echo "    	<option value='input'>Input</option>\n";
-		echo "    	<option value='textarea' ".($domain_setting_value == "textarea" ? "selected='selected'" : null).">TextArea</option>\n";
-		echo "	</select>\n";
-	}
 	elseif ($subcategory == 'password' || (substr_count($subcategory, '_password') > 0 && $subcategory != 'input_text_font_password') || $category == "login" && $subcategory == "password_reset_key" && $name == "text") {
 		echo "	<input class='formfld password' type='password' id='domain_setting_value' name='domain_setting_value' maxlength='255' onmouseover=\"this.type='text';\" onfocus=\"this.type='text';\" onmouseout=\"if (!$(this).is(':focus')) { this.type='password'; }\" onblur=\"this.type='password';\" value=\"".escape($row['domain_setting_value'])."\">\n";
 	}
-	elseif ($category == "theme" && substr_count($subcategory, "_color") > 0 && ($name == "text" || $name == 'array')) {
+	elseif ((substr_count($subcategory, "_color") > 0 || str_starts_with($domain_setting_value ?? '', "rgb") || str_starts_with($domain_setting_value ?? '', "#")) && ($name == "text" || $name == 'array')) {
 		echo "	<input type='text' class='formfld colorpicker' id='domain_setting_value' name='domain_setting_value' value=\"".escape($row['domain_setting_value'])."\">\n";
 	}
 	elseif ($category == "theme" && substr_count($subcategory, "_font") > 0 && $name == "text") {
 		$row['domain_setting_value'] = str_replace('"', "'", $row['domain_setting_value']);
 		if ($fonts = get_available_fonts('alpha')) {
-			echo "	<select class='formfld' id='sel_domain_setting_value' onchange=\"if (this.selectedIndex == $('select#sel_domain_setting_value option').length - 1) { $('#txt_domain_setting_value').val('').fadeIn('fast'); $('#txt_domain_setting_value').trigger('focus'); } else { $('#txt_domain_setting_value').fadeOut('fast', function(){ $('#txt_domain_setting_value').val($('#sel_domain_setting_value').val()) }); } \">\n";
+			echo "	<select class='formfld' id='sel_domain_setting_value' onchange=\"ui_helpers.setting_value_toggle(this, 'txt_domain_setting_value');\">\n";
 			echo "		<option value=''></option>\n";
 			echo "		<optgroup label='".$text['label-web_fonts']."'>\n";
 			$option_found = false;
@@ -661,7 +683,7 @@
 		echo "    </select>\n";
 	}
 	elseif ($category == "theme" && $subcategory == "custom_css_code" && $name == "text" ) {
-		echo "	<textarea class='formfld' style='min-width: 100%; height: 300px; font-family: courier, monospace; overflow: auto; resize: vertical' id='domain_setting_value' name='domain_setting_value' wrap='off'>".$row['domain_setting_value']."</textarea>\n";
+		echo "	<textarea class='formfld' style='min-width: 100%; height: 300px; font-family: courier, monospace; overflow: auto; resize: vertical' id='domain_setting_value' name='domain_setting_value' wrap='off'>".escape_textarea($row['domain_setting_value'])."</textarea>\n";
 	}
 	elseif ($category == "theme" && $subcategory == "button_icons" && $name == "text" ) {
 		echo "    <select class='formfld' id='domain_setting_value' name='domain_setting_value'>\n";
@@ -751,7 +773,7 @@
 		echo "	</select>\n";
 	}
 	elseif (!empty($row['domain_setting_value']) && is_json($row['domain_setting_value'])) {
-		echo "	<textarea class='formfld' style='width: 100%; height: 80px; font-family: courier, monospace; overflow: auto;' id='domain_setting_value' name='domain_setting_value' wrap='off'>".$row['domain_setting_value']."</textarea>\n";
+		echo "	<textarea class='formfld' style='width: 100%; height: 80px; font-family: courier, monospace; overflow: auto;' id='domain_setting_value' name='domain_setting_value' wrap='off'>".escape_textarea($row['domain_setting_value'])."</textarea>\n";
 	}
 	elseif ($name == "boolean") {
 		echo "	<select class='formfld' id='domain_setting_value' name='domain_setting_value'>\n";
@@ -766,8 +788,16 @@
 		echo "	</select>\n";
 	}
 	else {
-		if (!empty($_SESSION['domain']['setting_value_input_type']) && $settings->get('domain', 'setting_value_input_type') == 'textarea') {
-			echo "	<textarea class='formfld' style='width: 185px; height: 80px;' id='domain_setting_value' name='domain_setting_value'>".($row['domain_setting_value'] ?? '')."</textarea>\n";
+		if (isset($row['domain_setting_value']) && strlen($row['domain_setting_value']) > 25) {
+			echo "	<textarea class='formfld' style='width: 185px; height: auto; max-height: 300px;' id='domain_setting_value' name='domain_setting_value'>".escape_textarea($row['domain_setting_value'] ?? '')."</textarea>\n";
+
+			echo "	<script>\n";
+			echo "	document.addEventListener('DOMContentLoaded', () => {\n";
+			echo "		let textarea = document.getElementById('domain_setting_value');\n";
+			echo "		textarea.style.height = 'auto';\n";
+			echo "		textarea.style.height = textarea.scrollHeight + 'px';\n";
+			echo "	});\n";
+			echo "	</script>\n";
 		}
 		else {
 			echo "	<input class='formfld' type='text' id='domain_setting_value' name='domain_setting_value' value=\"".escape($row['domain_setting_value'] ?? '')."\">\n";
@@ -822,8 +852,8 @@
 		echo "	<span class='switch'>\n";
 	}
 	echo "	<select class='formfld' id='domain_setting_enabled' name='domain_setting_enabled'>\n";
-	echo "		<option value='true' ".($domain_setting_enabled === true ? "selected='selected'" : null).">".$text['option-true']."</option>\n";
-	echo "		<option value='false' ".($domain_setting_enabled === false ? "selected='selected'" : null).">".$text['option-false']."</option>\n";
+	echo "		<option value='true' ".(filter_var($domain_setting_enabled ?? null, FILTER_VALIDATE_BOOLEAN) === true ? "selected='selected'" : null).">".$text['option-true']."</option>\n";
+	echo "		<option value='false' ".(filter_var($domain_setting_enabled ?? null, FILTER_VALIDATE_BOOLEAN) === false ? "selected='selected'" : null).">".$text['option-false']."</option>\n";
 	echo "	</select>\n";
 	if ($input_toggle_style_switch) {
 		echo "		<span class='slider'></span>\n";
@@ -858,17 +888,8 @@
 	echo "</form>";
 
 	echo "<script>\n";
-	//hide/convert password fields then submit form
-	echo "	function submit_form() {\n";
-	echo "		hide_password_fields();\n";
-	echo "		$('form#frm').submit();\n";
-	echo "	}\n";
-	//define lowercase class
-	echo "	$('.lowercase').on('blur',function(){ this.value = this.value.toLowerCase(); });";
-	//show order if array
-	echo "	$('#domain_setting_name').on('keyup',function(){ \n";
-	echo "		(this.value.toLowerCase() == 'array') ? $('#tr_order').slideDown('fast') : $('#tr_order').slideUp('fast');\n";
-	echo "	});\n";
+	//initialize the setting form (shared helpers)
+	echo "	ui_helpers.init_setting_form('domain_setting_name');\n";
 	echo "</script>\n";
 
 //include the footer

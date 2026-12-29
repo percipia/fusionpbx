@@ -76,6 +76,7 @@
 //set the defaults
 	$dialplan_context = $dialplan_context ?? $_SESSION['domain_name'];
 	$dialplan_enabled = $dialplan_enabled ?? true;
+	$dialplan_continue = false;
 
 //add or update data from http post
 	if (count($_POST)>0 && empty($_POST["persistformvar"])) {
@@ -112,6 +113,22 @@
 		//remove the invalid characters from the extension name
 			$dialplan_name = str_replace(" ", "_", $dialplan_name);
 			$dialplan_name = str_replace("/", "", $dialplan_name);
+			//the name is written to the dialplan XML as an attribute value, remove the characters that break out of it
+			$dialplan_name = str_replace(array('<', '>', '"', "'", '&'), '', $dialplan_name);
+
+		//remove the invalid characters from the condition fields and expressions, they are written to the dialplan XML as attribute values
+			if (!empty($condition_field_1)) {
+				$condition_field_1 = str_replace(array('<', '>', '"', "'", '&'), '', $condition_field_1);
+			}
+			if (!empty($condition_field_2)) {
+				$condition_field_2 = str_replace(array('<', '>', '"', "'", '&'), '', $condition_field_2);
+			}
+			if (!empty($condition_expression_1)) {
+				$condition_expression_1 = str_replace(array('<', '>', '"', "'", '&'), '', $condition_expression_1);
+			}
+			if (!empty($condition_expression_2)) {
+				$condition_expression_2 = str_replace(array('<', '>', '"', "'", '&'), '', $condition_expression_2);
+			}
 
 		//add the main dialplan include entry
 			$dialplan_uuid = uuid();
@@ -120,7 +137,7 @@
 			$array['dialplans'][0]['app_uuid'] = '742714e5-8cdf-32fd-462c-cbe7e3d655db';
 			$array['dialplans'][0]['dialplan_name'] = $dialplan_name;
 			$array['dialplans'][0]['dialplan_order'] = $dialplan_order;
-			$array['dialplans'][0]['dialplan_continue'] = false;
+			$array['dialplans'][0]['dialplan_continue'] = $dialplan_continue ? 'true': 'false';
 			$array['dialplans'][0]['dialplan_context'] = $dialplan_context;
 			$array['dialplans'][0]['dialplan_enabled'] = $dialplan_enabled;
 			$array['dialplans'][0]['dialplan_description'] = $dialplan_description;
@@ -194,38 +211,6 @@
 //include the header
 	$document['title'] = $text['title-dialplan_add'];
 	require_once "resources/header.php";
-
-//javascript type on change
-	?><script type="text/javascript">
-	<!--
-	function type_onchange(dialplan_detail_type) {
-		var field_value = document.getElementById(dialplan_detail_type).value;
-		if (dialplan_detail_type == "condition_field_1") {
-			if (field_value == "destination_number") {
-				document.getElementById("desc_condition_expression_1").innerHTML = "expression: ^12081231234$";
-			}
-			else if (field_value == "zzz") {
-				document.getElementById("desc_condition_expression_1").innerHTML = "";
-			}
-			else {
-				document.getElementById("desc_condition_expression_1").innerHTML = "";
-			}
-		}
-		if (dialplan_detail_type == "condition_field_2") {
-			if (field_value == "destination_number") {
-				document.getElementById("desc_condition_expression_2").innerHTML = "expression: ^12081231234$";
-			}
-			else if (field_value == "zzz") {
-				document.getElementById("desc_condition_expression_2").innerHTML = "";
-			}
-			else {
-				document.getElementById("desc_condition_expression_2").innerHTML = "";
-			}
-		}
-	}
-	-->
-	</script>
-	<?php
 
 //show the content
 	echo "<form method='post' name='frm' id='frm'>\n";
@@ -366,7 +351,6 @@
 	echo "	</td>\n";
 	echo "	</tr>\n";
 	echo "	</table>\n";
-	echo "	<div id='desc_condition_expression_1'></div>\n";
 	echo "</td>\n";
 	echo "</tr>\n";
 
@@ -455,7 +439,6 @@
 	echo "	</td>\n";
 	echo "	</tr>\n";
 	echo "	</table>\n";
-	echo "	<div id='desc_condition_expression_2'></div>\n";
 	echo "</td>\n";
 	echo "</tr>\n";
 
@@ -519,8 +502,8 @@
 		echo "	<span class='switch'>\n";
 	}
 	echo "	<select class='formfld' id='dialplan_enabled' name='dialplan_enabled'>\n";
-	echo "		<option value='true' ".($dialplan_enabled === true ? "selected='selected'" : null).">".$text['option-true']."</option>\n";
-	echo "		<option value='false' ".($dialplan_enabled === false ? "selected='selected'" : null).">".$text['option-false']."</option>\n";
+	echo "		<option value='true' ".(filter_var($dialplan_enabled ?? null, FILTER_VALIDATE_BOOLEAN) === true ? "selected='selected'" : null).">".$text['option-true']."</option>\n";
+	echo "		<option value='false' ".(filter_var($dialplan_enabled ?? null, FILTER_VALIDATE_BOOLEAN) === false ? "selected='selected'" : null).">".$text['option-false']."</option>\n";
 	echo "	</select>\n";
 	if ($input_toggle_style_switch) {
 		echo "		<span class='slider'></span>\n";

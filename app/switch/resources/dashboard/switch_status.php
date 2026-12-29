@@ -2,15 +2,15 @@
 
 //includes files
 	require_once dirname(__DIR__, 4) . "/resources/require.php";
-
-//check permisions
 	require_once "resources/check_auth.php";
-	if (permission_exists("switch_version")
+
+//check permissions
+	if (!(permission_exists("switch_version")
 		|| permission_exists("switch_uptime")
 		|| permission_exists("switch_channels")
 		|| permission_exists("switch_registrations")
-		||  permission_exists("registration_all")) {
-		//access granted
+		||  permission_exists("registration_all"))) {
+		return;
 	}
 
 //convert to a key
@@ -36,7 +36,7 @@
 
 //switch version
 	if (permission_exists('switch_version') && $esl->is_connected()) {
-		$switch_version = event_socket::api('version');
+		$switch_version = $esl->request('api version');
 		preg_match("/FreeSWITCH Version (\d+\.\d+\.\d+(?:\.\d+)?).*\(.*?(\d+\w+)\s*\)/", $switch_version, $matches);
 		$switch_version = $matches[1];
 		$switch_bits = $matches[2];
@@ -44,7 +44,7 @@
 
 //switch uptime
 	if (permission_exists('switch_uptime') && $esl->is_connected()) {
-		$tmp = event_socket::api('status');
+		$tmp = $esl->request('api status');
 		$tmp = explode("\n", $tmp);
 		$tmp = $tmp[0];
 		$tmp = explode(' ', $tmp);
@@ -62,7 +62,7 @@
 	$channels = '';
 	$tr_link_channels = '';
 	if (permission_exists('switch_channels') && $esl->is_connected()) {
-		$tmp = event_socket::api('status');
+		$tmp = $esl->request('api status');
 		$matches = Array();
 		preg_match("/(\d+)\s+session\(s\)\s+\-\speak/", $tmp, $matches);
 		$channels = $matches[1] ? $matches[1] : 0;
@@ -83,7 +83,7 @@
 	}
 
 //show the content
-	echo "<div class='hud_content' ".($widget_details_state == "disabled" ?: "onclick=\"$('#hud_switch_status_details').slideToggle('fast');\"").">\n";
+	echo "<div class='hud_content' ".($widget_details_state == "disabled" ?: "onclick=\"ui_effects.slide_toggle('hud_switch_status_details', 200);\"").">\n";
 	echo "	<span class='hud_title'>".escape($widget_label)."</span>\n";
 
 	if (!isset($widget_chart_type) || $widget_chart_type == "doughnut") {
@@ -92,7 +92,7 @@
 		<div class='hud_chart' style='width: 175px;'><canvas id='switch_status_chart'></canvas></div>
 
 		<script>
-			const switch_status_chart = new Chart(
+			window.switch_status_chart = new Chart(
 				document.getElementById('switch_status_chart').getContext('2d'),
 				{
 					type: 'doughnut',
@@ -100,11 +100,11 @@
 						datasets: [{
 							data: ['<?php echo $registrations; ?>', 0.00001],
 							backgroundColor: [
-								'<?php echo ($settings->get('theme', 'dashboard_switch_status_chart_main_color') ?? '#2a9df4'); ?>',
-								'<?php echo ($settings->get('theme', 'dashboard_switch_status_chart_sub_color') ?? '#d4d4d4'); ?>'
+								<?php echo json_encode((string) ($settings->get('theme', 'dashboard_switch_status_chart_main_color') ?? '#2a9df4'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>,
+								<?php echo json_encode((string) ($settings->get('theme', 'dashboard_switch_status_chart_sub_color') ?? '#d4d4d4'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>
 							],
-							borderColor: '<?php echo $settings->get('theme', 'dashboard_chart_border_color'); ?>',
-							borderWidth: '<?php echo $settings->get('theme', 'dashboard_chart_border_width'); ?>',
+							borderColor: <?php echo json_encode((string) ($settings->get('theme', 'dashboard_chart_border_color')), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>,
+							borderWidth: <?php echo json_encode((string) ($settings->get('theme', 'dashboard_chart_border_width')), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>,
 						}]
 					},
 					options: {
@@ -121,13 +121,16 @@
 							ctx.font = chart_text_size + ' ' + chart_text_font;
 							ctx.textBaseline = 'middle';
 							ctx.textAlign = 'center';
-							ctx.fillStyle = '<?php echo $widget_number_text_color; ?>';
+							ctx.fillStyle = <?php echo json_encode((string) ($widget_number_text_color), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>;
 							ctx.fillText(options.text, width / 2, top + (height / 2));
 							ctx.save();
 						}
 					}]
 				}
 			);
+			if (window.switch_status_chart.tooltip) {
+				window.switch_status_chart.tooltip._chart = window.switch_status_chart;
+			}
 		</script>
 		<?php
 	}
@@ -184,7 +187,7 @@
 		echo "</div>";
 		//$n++;
 
-		echo "<span class='hud_expander' onclick=\"$('#hud_switch_status_details').slideToggle('fast');\"><span class='fas fa-ellipsis-h'></span></span>";
+		echo "<span class='hud_expander' onclick=\"ui_effects.slide_toggle('hud_switch_status_details', 200);\"><span class='fas fa-ellipsis-h'></span></span>";
 	}
 	echo "</div>\n";
 

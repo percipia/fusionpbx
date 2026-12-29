@@ -1,22 +1,18 @@
 <?php
 
-	//includes files
+//includes files
 	require_once dirname(__DIR__, 4) . "/resources/require.php";
-
-	//check permisions
 	require_once "resources/check_auth.php";
-	if (permission_exists('xml_cdr_view')) {
-		//access granted
-	}
-	else {
-		echo "access denied";
-		exit;
+
+//check permissions
+	if (!permission_exists('system_view_cpu')) {
+		return;
 	}
 
 //convert to a key
 	$widget_key = str_replace(' ', '_', strtolower($widget_name));
 
-	//add multi-lingual support
+//add multi-lingual support
 	$language = new text;
 	$text = $language->get($settings->get('domain', 'language', 'en-us'), 'app/system');
 
@@ -32,8 +28,9 @@
 	$row_style["1"] = "row_style1";
 
 	//get the CPU details
-	if (stristr(PHP_OS, 'BSD') || stristr(PHP_OS, 'Linux')) {
-		$system_information = system_information::new();
+	$system_information = system_information::new();
+	if ($system_information !== null) {
+
 		$percent_cpu = $system_information->get_cpu_percent();
 		$cpu_cores = $system_information->get_cpu_cores();
 		if ($cpu_cores < 1) {
@@ -43,11 +40,10 @@
 		//uptime
 		$result = shell_exec('uptime');
 		$load_average = sys_getloadavg();
-
 	}
 
 	//show the content
-	echo "<div class='hud_content' ".($widget_details_state == "disabled" ?: "onclick=\"$('#hud_system_cpu_status_details').slideToggle('fast');\"").">\n";
+	echo "<div class='hud_content' ".($widget_details_state == "disabled" ?: "onclick=\"ui_effects.slide_toggle('hud_system_cpu_status_details', 200);\"").">\n";
 	echo "	<span class='hud_title'><a onclick=\"document.location.href='".PROJECT_PATH."/app/system/system.php'\">".escape($widget_label)."</a></span>\n";
 
 	$token = (new token())->create($_SERVER['PHP_SELF']);
@@ -66,9 +62,9 @@
 
 			const cpu_status_subject = '<?php echo system_dashboard_service::CPU_STATUS_TOPIC; ?>';
 			const dashboard_cpu_usage_chart_main_color = [
-				'<?php echo ($settings->get('theme', 'dashboard_cpu_usage_chart_main_color')[0] ?? '#03c04a'); ?>',
-				'<?php echo ($settings->get('theme', 'dashboard_cpu_usage_chart_main_color')[1] ?? '#ff9933'); ?>',
-				'<?php echo ($settings->get('theme', 'dashboard_cpu_usage_chart_main_color')[2] ?? '#ea4c46'); ?>'
+				<?php echo json_encode((string) ($settings->get('theme', 'dashboard_cpu_usage_chart_main_color')[0] ?? '#03c04a'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>,
+				<?php echo json_encode((string) ($settings->get('theme', 'dashboard_cpu_usage_chart_main_color')[1] ?? '#ff9933'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>,
+				<?php echo json_encode((string) ($settings->get('theme', 'dashboard_cpu_usage_chart_main_color')[2] ?? '#ea4c46'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>
 			];
 
 			function connect_cpu_status_websocket() {
@@ -225,9 +221,9 @@
 
 			const cpu_status_subject = '<?php echo system_dashboard_service::CPU_STATUS_TOPIC; ?>';
 			const dashboard_cpu_usage_chart_main_color = [
-				'<?php echo ($settings->get('theme', 'dashboard_cpu_usage_chart_main_color')[0] ?? '#03c04a'); ?>',
-				'<?php echo ($settings->get('theme', 'dashboard_cpu_usage_chart_main_color')[1] ?? '#ff9933'); ?>',
-				'<?php echo ($settings->get('theme', 'dashboard_cpu_usage_chart_main_color')[2] ?? '#ea4c46'); ?>'
+				<?php echo json_encode((string) ($settings->get('theme', 'dashboard_cpu_usage_chart_main_color')[0] ?? '#03c04a'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>,
+				<?php echo json_encode((string) ($settings->get('theme', 'dashboard_cpu_usage_chart_main_color')[1] ?? '#ff9933'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>,
+				<?php echo json_encode((string) ($settings->get('theme', 'dashboard_cpu_usage_chart_main_color')[2] ?? '#ea4c46'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>
 			];
 
 			function connect_cpu_status_websocket() {
@@ -269,11 +265,11 @@
 
 				// Update color based on threshold
 				if (cpu_rounded <= 60) {
-					chart.data.datasets[0].backgroundColor[0] = '<?php echo ($settings->get('theme', 'dashboard_cpu_usage_chart_main_color')[0] ?? '#03c04a'); ?>';
+					chart.data.datasets[0].backgroundColor[0] = <?php echo json_encode((string) ($settings->get('theme', 'dashboard_cpu_usage_chart_main_color')[0] ?? '#03c04a'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>;
 				} else if (cpu_rounded <= 80) {
-					chart.data.datasets[0].backgroundColor[0] = '<?php echo ($settings->get('theme', 'dashboard_cpu_usage_chart_main_color')[1] ?? '#ff9933'); ?>';
+					chart.data.datasets[0].backgroundColor[0] = <?php echo json_encode((string) ($settings->get('theme', 'dashboard_cpu_usage_chart_main_color')[1] ?? '#ff9933'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>;
 				} else {
-					chart.data.datasets[0].backgroundColor[0] = '<?php echo ($settings->get('theme', 'dashboard_cpu_usage_chart_main_color')[2] ?? '#ea4c46'); ?>';
+					chart.data.datasets[0].backgroundColor[0] = <?php echo json_encode((string) ($settings->get('theme', 'dashboard_cpu_usage_chart_main_color')[2] ?? '#ea4c46'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>;
 				}
 
 				chart.options.plugins.chart_number_2.text = cpu_rounded;
@@ -295,17 +291,17 @@
 							backgroundColor: [
 								<?php
 								if ($percent_cpu <= 60) {
-									echo "'".($settings->get('theme', 'dashboard_cpu_usage_chart_main_color')[0] ?? '#03c04a')."',\n";
+									echo "".json_encode((string) ($settings->get('theme', 'dashboard_cpu_usage_chart_main_color')[0] ?? '#03c04a'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP).",\n";
 								} else if ($percent_cpu <= 80) {
-									echo "'".($settings->get('theme', 'dashboard_cpu_usage_chart_main_color')[1] ?? '#ff9933')."',\n";
+									echo "".json_encode((string) ($settings->get('theme', 'dashboard_cpu_usage_chart_main_color')[1] ?? '#ff9933'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP).",\n";
 								} else if ($percent_cpu > 80) {
-									echo "'".($settings->get('theme', 'dashboard_cpu_usage_chart_main_color')[2] ?? '#ea4c46')."',\n";
+									echo "".json_encode((string) ($settings->get('theme', 'dashboard_cpu_usage_chart_main_color')[2] ?? '#ea4c46'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP).",\n";
 								}
 								?>
-								'<?php echo ($settings->get('theme', 'dashboard_cpu_usage_chart_sub_color') ?? '#d4d4d4'); ?>'
+								<?php echo json_encode((string) ($settings->get('theme', 'dashboard_cpu_usage_chart_sub_color') ?? '#d4d4d4'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>
 							],
-							borderColor: '<?php echo $settings->get('theme', 'dashboard_chart_border_color'); ?>',
-							borderWidth: '<?php echo $settings->get('theme', 'dashboard_chart_border_width'); ?>'
+							borderColor: <?php echo json_encode((string) ($settings->get('theme', 'dashboard_chart_border_color')), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>,
+							borderWidth: <?php echo json_encode((string) ($settings->get('theme', 'dashboard_chart_border_width')), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>
 						}]
 					},
 					options: {
@@ -328,13 +324,16 @@
 							ctx.font = chart_text_size + ' ' + chart_text_font;
 							ctx.textBaseline = 'middle';
 							ctx.textAlign = 'center';
-							ctx.fillStyle = '<?php echo $widget_number_text_color; ?>';
+							ctx.fillStyle = <?php echo json_encode((string) ($widget_number_text_color), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>;
 							ctx.fillText(options.text + '%', width / 2, top + (height / 2) + 35);
 							ctx.save();
 						}
 					}]
 				}
 			);
+			if (window.system_cpu_status_chart.tooltip) {
+				window.system_cpu_status_chart.tooltip._chart = window.system_cpu_status_chart;
+			}
 
 			connect_cpu_status_websocket();
 		</script>
@@ -392,7 +391,7 @@
 		echo "</div>";
 		//$n++;
 
-		echo "<span class='hud_expander' onclick=\"$('#hud_system_cpu_status_details').slideToggle('fast');\"><span class='fas fa-ellipsis-h'></span></span>";
+		echo "<span class='hud_expander' onclick=\"ui_effects.slide_toggle('hud_system_cpu_status_details', 200);\"><span class='fas fa-ellipsis-h'></span></span>";
 	}
 	echo "</div>\n";
 

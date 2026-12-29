@@ -28,13 +28,9 @@
 	require_once  dirname(__DIR__, 4) . "/resources/require.php";
 	require_once "resources/check_auth.php";
 
-//check permisions
-	if (permission_exists('xml_cdr_view')) {
-		//access granted
-	}
-	else {
-		echo "access denied";
-		exit;
+//check permissions
+	if (!permission_exists('xml_cdr_view')) {
+		return;
 	}
 
 //convert to a key
@@ -107,7 +103,7 @@
 				$hud_stat_title = $text['label-destinations'];
 			}
 
-			echo "	<div class='hud_content' ".($widget_details_state == "disabled" ?: "onclick=\"$('#hud_domain_limits_details').slideToggle('fast');\"").">\n";
+			echo "	<div class='hud_content' ".($widget_details_state == "disabled" ?: "onclick=\"ui_effects.slide_toggle('hud_domain_limits_details', 200);\"").">\n";
 			echo "		<span class='hud_title'>".escape($widget_label)."</span>\n";
 
 		//doughnut chart
@@ -115,14 +111,14 @@
 				echo "<div class='hud_chart' style='width: 275px;'><canvas id='domain_limits_chart'></canvas></div>\n";
 
 				echo "<script>\n";
-				echo "	const domain_limits_chart = new Chart(\n";
+				echo "	window.domain_limits_chart = new Chart(\n";
 				echo "		document.getElementById('domain_limits_chart').getContext('2d'),\n";
 				echo "		{\n";
 				echo "			type: 'doughnut',\n";
 				echo "			data: {\n";
 				echo "				labels: [\n";
-				echo "					'".$hud_stat_title.": ".$hud_stat_used."',\n";
-				echo "					'".$text['label-remaining'].": ".$hud_stat_remaining."',\n";
+				echo "					'".escape($hud_stat_title).": ".$hud_stat_used."',\n";
+				echo "					'".escape($text['label-remaining']).": ".$hud_stat_remaining."',\n";
 				echo "					],\n";
 				echo "				datasets: [{\n";
 				echo "					data: [\n";
@@ -131,11 +127,11 @@
 				echo "						0.00001,\n";
 				echo "						],\n";
 				echo "					backgroundColor: [\n";
-				echo "						'".($settings->get('theme', 'dashboard_domain_limits_chart_color_used') ?? '#03c04a')."',\n";
-				echo "						'".($settings->get('theme', 'dashboard_domain_limits_chart_color_remaining') ?? '#d4d4d4')."'\n";
+				echo "						".json_encode((string) ($settings->get('theme', 'dashboard_domain_limits_chart_color_used') ?? '#03c04a'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP).",\n";
+				echo "						".json_encode((string) ($settings->get('theme', 'dashboard_domain_limits_chart_color_remaining') ?? '#d4d4d4'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP)."\n";
 				echo "					],\n";
-				echo "					borderColor: '".$settings->get('theme', 'dashboard_chart_border_color')."',\n";
-				echo "					borderWidth: '".$settings->get('theme', 'dashboard_chart_border_width')."'\n";
+				echo "					borderColor: ".json_encode((string) $settings->get('theme', 'dashboard_chart_border_color'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP).",\n";
+				echo "					borderWidth: ".json_encode((string) $settings->get('theme', 'dashboard_chart_border_width'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP)."\n";
 				echo "				}]\n";
 				echo "			},\n";
 				echo "			options: {\n";
@@ -161,13 +157,16 @@
 				echo "						ctx.font = chart_text_size + ' ' + chart_text_font;\n";
 				echo "						ctx.textBaseline = 'middle';\n";
 				echo "						ctx.textAlign = 'center';\n";
-				echo "						ctx.fillStyle = '".$widget_number_text_color."';\n";
+				echo "						ctx.fillStyle = ".json_encode((string) ($widget_number_text_color), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP)."\n";
 				echo "						ctx.fillText(options.text, width / 2, top + (height / 2));\n";
 				echo "						ctx.save();\n";
 				echo "				}\n";
 				echo "			}]\n";
 				echo "		}\n";
 				echo "	);\n";
+				echo "	if (window.domain_limits_chart.tooltip) {\n";
+				echo "		window.domain_limits_chart.tooltip._chart = window.domain_limits_chart;\n";
+				echo "	}\n";
 				echo "</script>\n";
 			}
 			if ($widget_chart_type == "number") {
@@ -187,7 +186,7 @@
 				echo "</tr>\n";
 
 			//data
-				foreach ($_SESSION['limit'] as $category => $value) {
+				foreach ($_SESSION['limit'] ?? [] as $category => $value) {
 					$used = $usage[$category];
 					$limit = $value['numeric'];
 					switch ($category) {
@@ -223,12 +222,14 @@
 							if (!permission_exists('ring_group_view')) { continue 2; }
 							$url = '/app/ring_groups/ring_groups.php';
 							break;
+						default:
+							continue 2;
 					}
 					$tr_link = "href='".PROJECT_PATH.$url."'";
 					echo "<tr ".$tr_link." style='cursor: pointer;'>\n";
-					echo "<td valign='top' class='".$row_style[$c]." hud_text'><a ".$tr_link.">".$text['label-'.$category]."</a></td>\n";
+					echo "<td valign='top' class='".$row_style[$c]." hud_text'><a ".$tr_link.">".escape($text['label-'.$category])."</a></td>\n";
 					echo "<td valign='top' class='".$row_style[$c]." hud_text' style='text-align: center;'>".$used."</td>\n";
-					echo "<td valign='top' class='".$row_style[$c]." hud_text' style='text-align: center;'>".$limit."</td>\n";
+					echo "<td valign='top' class='".$row_style[$c]." hud_text' style='text-align: center;'>".escape($limit)."</td>\n";
 					echo "</tr>\n";
 					$c = ($c) ? 0 : 1;
 				}
@@ -237,7 +238,7 @@
 				echo "</div>";
 				//$n++;
 
-				echo "<span class='hud_expander' onclick=\"$('#hud_domain_limits_details').slideToggle('fast');\"><span class='fas fa-ellipsis-h'></span></span>";
+				echo "<span class='hud_expander' onclick=\"ui_effects.slide_toggle('hud_domain_limits_details', 200);\"><span class='fas fa-ellipsis-h'></span></span>";
 			}
 			echo "</div>\n";
 //	}

@@ -18,7 +18,7 @@
 
 	The Initial Developer of the Original Code is
 	Mark J Crane <markjcrane@fusionpbx.com>
-	Portions created by the Initial Developer are Copyright (C) 2022-2023
+	Portions created by the Initial Developer are Copyright (C) 2022-2026
 	the Initial Developer. All Rights Reserved.
 */
 
@@ -36,6 +36,36 @@
 	$language = new text;
 	$text = $language->get();
 
+// Set variables from http GET parameters
+	$page = is_numeric($_GET['page'] ?? '') ? $_GET['page'] : 0;
+	$order_by = preg_replace('#[^a-zA-Z0-9_\-]#', '', $_GET['order_by'] ?? '');
+	$order = ($_GET['order'] ?? '') === 'asc' ? 'asc' : 'desc';
+	$search = $_GET['search'] ?? '';
+	$show = $_GET['show'] ?? '';
+	$fax_status = $_GET['fax_status'] ?? '';
+
+// Build the query string
+	$param = [];
+	if (!empty($page)) {
+		$param['page'] = $page;
+	}
+	if (!empty($_GET['order_by'])) {
+		$param['order_by'] = $order_by;
+	}
+	if (!empty($_GET['order'])) {
+		$param['order'] = $order;
+	}
+	if (!empty($search)) {
+		$param['search'] = $search;
+	}
+	if (!empty($show) && $show == 'all' && permission_exists('fax_queue_all')) {
+		$param['show'] = $show;
+	}
+	if (!empty($fax_status)) {
+		$param['fax_status'] = $fax_status;
+	}
+	$query_string = http_build_query($param);
+
 //action add or update
 	if (!empty($_REQUEST["id"]) && is_uuid($_REQUEST["id"])) {
 		$action = "update";
@@ -49,21 +79,26 @@
 //get http post variables and set them to php variables
 	if (!empty($_POST) && is_array($_POST)) {
 		//$fax_uuid = $_POST["fax_uuid"];
-		$fax_date = $_POST["fax_date"];
-		$hostname = $_POST["hostname"];
-		$fax_caller_id_name = $_POST["fax_caller_id_name"];
-		$fax_caller_id_number = $_POST["fax_caller_id_number"];
-		$fax_number = $_POST["fax_number"];
-		$fax_prefix = $_POST["fax_prefix"];
-		$fax_email_address = $_POST["fax_email_address"];
-		$fax_file = $_POST["fax_file"];
-		$fax_status = $_POST["fax_status"];
-		$fax_retry_date = $_POST["fax_retry_date"];
-		$fax_notify_date = $_POST["fax_notify_date"] ?? null;
-		$fax_retry_count = $_POST["fax_retry_count"];
-		$fax_accountcode = $_POST["fax_accountcode"];
-		$fax_command = $_POST["fax_command"];
-		$fax_response = $_POST["fax_response"];
+		$fax_date = is_string($_POST["fax_date"] ?? null) ? $_POST["fax_date"] : '';
+		$hostname = is_string($_POST["hostname"] ?? null) ? $_POST["hostname"] : '';
+		$fax_caller_id_name = is_string($_POST["fax_caller_id_name"] ?? null) ? $_POST["fax_caller_id_name"] : '';
+		$fax_caller_id_number = is_string($_POST["fax_caller_id_number"] ?? null) ? $_POST["fax_caller_id_number"] : '';
+		$fax_number = is_string($_POST["fax_number"] ?? null) ? $_POST["fax_number"] : '';
+		$fax_prefix = is_string($_POST["fax_prefix"] ?? null) ? $_POST["fax_prefix"] : '';
+		$fax_email_address = is_string($_POST["fax_email_address"] ?? null) ? $_POST["fax_email_address"] : '';
+		$fax_file = is_string($_POST["fax_file"] ?? null) ? $_POST["fax_file"] : '';
+		$fax_status = is_string($_POST["fax_status"] ?? null) ? $_POST["fax_status"] : '';
+		$fax_retry_date = is_string($_POST["fax_retry_date"] ?? null) ? $_POST["fax_retry_date"] : '';
+		$fax_notify_date = is_string($_POST["fax_notify_date"] ?? null) ? $_POST["fax_notify_date"] : null;
+		$fax_retry_count = is_string($_POST["fax_retry_count"] ?? null) ? $_POST["fax_retry_count"] : '';
+		$fax_accountcode = is_string($_POST["fax_accountcode"] ?? null) ? $_POST["fax_accountcode"] : '';
+		$fax_command = is_string($_POST["fax_command"] ?? null) ? $_POST["fax_command"] : '';
+		$fax_response = is_string($_POST["fax_response"] ?? null) ? $_POST["fax_response"] : '';
+
+		//the status is limited to the values used by the fax queue
+		if (!in_array($fax_status, ['waiting', 'sending', 'trying', 'sent', 'busy', 'failed'])) {
+			$fax_status = '';
+		}
 	}
 
 //process the user data and save it to the database
@@ -73,7 +108,7 @@
 			$token = new token;
 			if (!$token->validate($_SERVER['PHP_SELF'])) {
 				message::add($text['message-invalid_token'],'negative');
-				header('Location: fax_queue.php');
+				header('Location: fax_queue.php'.($query_string ? '?'.$query_string : ''));
 				exit;
 			}
 
@@ -101,8 +136,8 @@
 				}
 
 				//redirect the user
-				if (in_array($_POST['action'], array('copy', 'delete', 'toggle') && is_uuid($id))) {
-					header('Location: fax_queue_edit.php?id='.$id);
+				if (in_array($_POST['action'], array('copy', 'delete', 'toggle')) && is_uuid($id)) {
+					header('Location: fax_queue_edit.php?id='.$id.($query_string ? '&'.$query_string : ''));
 					exit;
 				}
 			}
@@ -141,6 +176,17 @@
 				$fax_queue_uuid = uuid();
 			}
 
+		//verify the record belongs to the current domain, the uuid comes from the post array and an existing record is updated rather than inserted
+			$sql = "select domain_uuid from v_fax_queue ";
+			$sql .= "where fax_queue_uuid = :fax_queue_uuid ";
+			$parameters['fax_queue_uuid'] = $fax_queue_uuid;
+			$row = $database->select($sql, $parameters, 'row');
+			unset($sql, $parameters);
+			if (!empty($row) && !empty($row['domain_uuid']) && $row['domain_uuid'] != $_SESSION['domain_uuid']) {
+				header('Location: fax_queue.php'.($query_string ? '?'.$query_string : ''));
+				exit;
+			}
+
 		//prepare the array
 			$array['fax_queue'][0]['fax_queue_uuid'] = $fax_queue_uuid;
 			$array['fax_queue'][0]['domain_uuid'] = $_SESSION['domain_uuid'];
@@ -173,7 +219,7 @@
 					$_SESSION["message"] = $text['message-update'];
 				}
 				//header('Location: fax_queue.php');
-				header('Location: fax_queue_edit.php?id='.urlencode($fax_queue_uuid));
+				header('Location: fax_queue_edit.php?id='.urlencode($fax_queue_uuid).($query_string ? '&'.$query_string : ''));
 				return;
 			}
 	}
@@ -199,9 +245,9 @@
 		$sql .= " fax_response ";
 		$sql .= "from v_fax_queue ";
 		$sql .= "where fax_queue_uuid = :fax_queue_uuid ";
-		//$sql .= "and domain_uuid = :domain_uuid ";
-		//$parameters['domain_uuid'] = $_SESSION['domain_uuid'];
+		$sql .= "and (domain_uuid = :domain_uuid or domain_uuid is null) ";
 		$parameters['fax_queue_uuid'] = $fax_queue_uuid;
+		$parameters['domain_uuid'] = $_SESSION['domain_uuid'];
 		$row = $database->select($sql, $parameters, 'row');
 		if (is_array($row) && @sizeof($row) != 0) {
 			$fax_uuid = $row["fax_uuid"];
@@ -239,7 +285,7 @@
 	echo "<div class='action_bar' id='action_bar'>\n";
 	echo "	<div class='heading'><b>".$text['title-fax_queue']."</b></div>\n";
 	echo "	<div class='actions'>\n";
-	echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$settings->get('theme', 'button_icon_back'),'id'=>'btn_back','collapse'=>'hide-xs','style'=>'margin-right: 15px;','link'=>'fax_queue.php']);
+	echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$settings->get('theme', 'button_icon_back'),'id'=>'btn_back','collapse'=>'hide-xs','style'=>'margin-right: 15px;','link'=>'fax_queue.php'.($query_string ? '?'.$query_string : '')]);
 	if ($action == 'update') {
 		if (permission_exists('_add')) {
 			echo button::create(['type'=>'button','label'=>$text['button-copy'],'icon'=>$settings->get('theme', 'button_icon_copy'),'id'=>'btn_copy','name'=>'btn_copy','style'=>'display: none;','onclick'=>"modal_open('modal-copy','btn_copy');"]);

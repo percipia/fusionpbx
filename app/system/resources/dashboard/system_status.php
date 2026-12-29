@@ -2,16 +2,20 @@
 
 //includes files
 	require_once dirname(__DIR__, 4) . "/resources/require.php";
-
-//check permisions
 	require_once "resources/check_auth.php";
-	if (permission_exists('xml_cdr_view')) {
-		//access granted
+
+//check permissions
+	if (!permission_exists('system_view_info')) {
+		return;
 	}
-	else {
-		echo "access denied";
-		exit;
-	}
+
+//define the global variables
+	global $config, $database;
+
+//get the database settings from the config.conf file
+	$db_type = $config->get('database.0.type', '');
+	$db_path = $config->get('database.0.path', '');
+	$db_filename = $config->get('database.0.name', '');
 
 //convert to a key
 	$widget_key = str_replace(' ', '_', strtolower($widget_name));
@@ -143,7 +147,7 @@
 <?php
 
 //show the results
-	echo "	<div class='hud_content' ".($widget_details_state == "disabled" ?: "onclick=\"$('#hud_system_status_details').slideToggle('fast');\"").">\n";
+	echo "	<div class='hud_content' ".($widget_details_state == "disabled" ?: "onclick=\"ui_effects.slide_toggle('hud_system_status_details', 200);\"").">\n";
 	echo "		<span class='hud_title'><a onclick=\"document.location.href='".PROJECT_PATH."/app/system/system.php'\">".escape($widget_label)."</a></span>\n";
 
 	if ($widget_chart_type == "doughnut") {
@@ -151,7 +155,7 @@
 		<div class='hud_chart' style='width: 175px;'><canvas id='system_status_chart'></canvas></div>
 
 		<script>
-			const system_status_chart = new Chart(
+			window.system_status_chart = new Chart(
 				document.getElementById('system_status_chart').getContext('2d'),
 				{
 					type: 'doughnut',
@@ -161,17 +165,17 @@
 							backgroundColor: [
 								<?php
 								if ($percent_disk_usage <= 80) {
-									echo "'".($settings->get('theme', 'dashboard_disk_usage_chart_main_color')[0] ?? '#03c04a')."',\n";
+									echo json_encode((string) ($settings->get('theme', 'dashboard_disk_usage_chart_main_color')[0] ?? '#03c04a'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP).",\n";
 								} else if ($percent_disk_usage <= 90) {
-									echo "'".($settings->get('theme', 'dashboard_disk_usage_chart_main_color')[1] ?? '#ff9933')."',\n";
+									echo json_encode((string) ($settings->get('theme', 'dashboard_disk_usage_chart_main_color')[1] ?? '#ff9933'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP).",\n";
 								} else if ($percent_disk_usage > 90) {
-									echo "'".($settings->get('theme', 'dashboard_disk_usage_chart_main_color')[2] ?? '#ea4c46')."',\n";
+									echo json_encode((string) ($settings->get('theme', 'dashboard_disk_usage_chart_main_color')[2] ?? '#ea4c46'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP).",\n";
 								}
 								?>
-								'<?php echo ($settings->get('theme', 'dashboard_disk_usage_chart_sub_color') ?? '#d4d4d4'); ?>'
+								<?php echo json_encode((string) ($settings->get('theme', 'dashboard_disk_usage_chart_sub_color') ?? '#d4d4d4'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>
 							],
-							borderColor: '<?php echo $settings->get('theme', 'dashboard_chart_border_color'); ?>',
-							borderWidth: '<?php echo $settings->get('theme', 'dashboard_chart_border_width'); ?>',
+							borderColor: <?php echo json_encode((string) $settings->get('theme', 'dashboard_chart_border_color'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>,
+							borderWidth: <?php echo json_encode((string) $settings->get('theme', 'dashboard_chart_border_width'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>,
 						}]
 					},
 					options: {
@@ -190,13 +194,16 @@
 							ctx.font = chart_text_size + ' ' + chart_text_font;
 							ctx.textBaseline = 'middle';
 							ctx.textAlign = 'center';
-							ctx.fillStyle = '<?php echo $widget_number_text_color; ?>';
+							ctx.fillStyle = <?php echo json_encode((string) ($widget_number_text_color ?? ''), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>;
 							ctx.fillText(options.text + '%', width / 2, top + (height / 2) + 35);
 							ctx.save();
 						}
 					}]
 				}
 			);
+			if (window.system_status_chart.tooltip) {
+				window.system_status_chart.tooltip._chart = window.system_status_chart;
+			}
 		</script>
 		<?php
 	}
@@ -208,8 +215,8 @@
 		//cpu usage
 		if ($widget_row_span > 1) {
 			echo "	<span class='hud_title cpu_usage' style='text-align: left; font-size: 11px; line-height: 1.8; font-weight: unset; padding-left: 10%;'>".$text['label-processor_usage']."</span>\n";
-			echo "	<div class='progress_container' style='width: 80%; height: 15px; overflow: hidden; border-radius: 10px; background: ".($settings->get('theme', 'dashboard_cpu_usage_chart_sub_color') ?? '#d4d4d4').";'>\n";
-			echo "		<div id='cpu_status_progress_bar' class='progress_bar' style='width: ".($percent_cpu > 100 ? 100 : $percent_cpu)."%; height: 15px; border-radius: 10px; font-size: x-small; color: ".$row['widget_number_text_color']."; background: ".($settings->get('theme', 'dashboard_cpu_usage_chart_main_color') ?? '#03c04a')."; transition: 1.5s;'>".($percent_cpu > 100 ? 100 : round($percent_cpu))."%</div>\n";
+			echo "	<div class='progress_container' style='width: 80%; height: 15px; overflow: hidden; border-radius: 10px; background: ".escape($settings->get('theme', 'dashboard_cpu_usage_chart_sub_color') ?? '#d4d4d4').";'>\n";
+			echo "		<div id='cpu_status_progress_bar' class='progress_bar' style='width: ".($percent_cpu > 100 ? 100 : $percent_cpu)."%; height: 15px; border-radius: 10px; font-size: x-small; color: ".escape($row['widget_number_text_color'])."; background: ".escape($settings->get('theme', 'dashboard_cpu_usage_chart_main_color') ?? '#03c04a')."; transition: 1.5s;'>".($percent_cpu > 100 ? 100 : round($percent_cpu))."%</div>\n";
 			echo "	</div>\n";
 			echo "	<div style='width: 100%; height: 15px'>&nbsp;</div>\n";
 		}
@@ -217,8 +224,8 @@
 		//disk usage
 		if ($widget_row_span >= 1) {
 			echo "	<span class='hud_title' style='text-align: left; font-size: 11px; line-height: 1.8; font-weight: unset; padding-left: 10%;'>".$text['label-system_disk_usage']."</span>\n";
-			echo "	<div class='progress_container' style='width: 80%; height: 15px; overflow: hidden; border-radius: 10px; background: ".($settings->get('theme', 'dashboard_disk_usage_chart_sub_color') ?? '#d4d4d4').";'>\n";
-			echo "		<div class='progress_bar' style='width: ".$percent_disk_usage."%; height: 15px; border-radius: 10px; font-size: x-small; color: ".$row['widget_number_text_color']."; background: ".($settings->get('theme', 'dashboard_disk_usage_chart_main_color') ?? '#03c04a').";'>".round($percent_disk_usage)."%</div>\n";
+			echo "	<div class='progress_container' style='width: 80%; height: 15px; overflow: hidden; border-radius: 10px; background: ".escape($settings->get('theme', 'dashboard_disk_usage_chart_sub_color') ?? '#d4d4d4').";'>\n";
+			echo "		<div class='progress_bar' style='width: ".$percent_disk_usage."%; height: 15px; border-radius: 10px; font-size: x-small; color: ".escape($row['widget_number_text_color'])."; background: ".escape($settings->get('theme', 'dashboard_disk_usage_chart_main_color') ?? '#03c04a').";'>".round($percent_disk_usage)."%</div>\n";
 			echo "	</div>\n";
 			echo "	<div style='width: 100%; height: 15px'>&nbsp;</div>\n";
 		}
@@ -226,8 +233,8 @@
 		//percent memory
 		if ($widget_row_span > 1) {
 			echo "	<span class='hud_title' style='text-align: left; font-size: 11px; line-height: 1.8; font-weight: unset; padding-left: 10%;'>".$text['label-memory_usage']."</span>\n";
-			echo "	<div class='progress_container' style='width: 80%; height: 15px; overflow: hidden; border-radius: 10px; background: ".($settings->get('theme', 'dashboard_disk_usage_chart_sub_color') ?? '#d4d4d4').";'>\n";
-			echo "		<div class='progress_bar' style='width: ".round((int)$memory_details['memory_percent'])."%; height: 15px; border-radius: 10px; font-size: x-small; color: ".$row['widget_number_text_color']."; background: ".($settings->get('theme', 'dashboard_disk_usage_chart_main_color') ?? '#03c04a').";'>".round((int)$memory_details['memory_percent'])."%</div>\n";
+			echo "	<div class='progress_container' style='width: 80%; height: 15px; overflow: hidden; border-radius: 10px; background: ".escape($settings->get('theme', 'dashboard_disk_usage_chart_sub_color') ?? '#d4d4d4').";'>\n";
+			echo "		<div class='progress_bar' style='width: ".round((int)$memory_details['memory_percent'])."%; height: 15px; border-radius: 10px; font-size: x-small; color: ".escape($row['widget_number_text_color'])."; background: ".escape($settings->get('theme', 'dashboard_disk_usage_chart_main_color') ?? '#03c04a').";'>".round((int)$memory_details['memory_percent'])."%</div>\n";
 			echo "	</div>\n";
 		}
 	}
@@ -378,10 +385,14 @@
 					break;
 				default:
 					unset($sql_current, $sql_max);
-					if (!empty($db_path) && !empty($dbfilename)) {
-						$tmp = shell_exec("lsof " . realpath($db_path) . '/' . $dbfilename);
-						$tmp = explode("\n", $tmp);
-						$connections = sizeof($tmp) - 1;
+					//sqlite: count the connections to the db file
+					if (!empty($db_path) && !empty($db_filename)) {
+						$db_file = realpath($db_path) . '/' . $db_filename;
+						if (file_exists($db_file)) {
+							$tmp = shell_exec('lsof ' . escapeshellarg($db_file));
+							$tmp = explode("\n", $tmp);
+							$connections = sizeof($tmp) - 1;
+						}
 					}
 			}
 
@@ -435,7 +446,7 @@
 		echo "</div>";
 		//$n++;
 
-		echo "<span class='hud_expander' onclick=\"$('#hud_system_status_details').slideToggle('fast');\"><span class='fas fa-ellipsis-h'></span></span>";
+		echo "<span class='hud_expander' onclick=\"ui_effects.slide_toggle('hud_system_status_details', 200);\"><span class='fas fa-ellipsis-h'></span></span>";
 	}
 	echo "</div>\n";
 

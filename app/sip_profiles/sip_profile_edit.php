@@ -80,15 +80,16 @@
 			}
 
 		//get the HTTP values
-			$sip_profile_uuid = $_POST["sip_profile_uuid"];
-			$sip_profile_name = $_POST["sip_profile_name"];
-			$sip_profile_hostname = $_POST["sip_profile_hostname"];
-			$sip_profile_enabled = $_POST["sip_profile_enabled"];
-			$sip_profile_description = $_POST["sip_profile_description"];
-			$sip_profile_domains = $_POST["sip_profile_domains"];
-			$sip_profile_settings = $_POST["sip_profile_settings"];
-			$sip_profile_domains_delete = $_POST["sip_profile_domains_delete"];
-			$sip_profile_settings_delete = $_POST["sip_profile_settings_delete"];
+			$sip_profile_uuid = is_string($_POST["sip_profile_uuid"] ?? null) ? $_POST["sip_profile_uuid"] : '';
+			$sip_profile_name = is_string($_POST["sip_profile_name"] ?? null) ? $_POST["sip_profile_name"] : '';
+			$sip_profile_hostname = is_string($_POST["sip_profile_hostname"] ?? null) ? $_POST["sip_profile_hostname"] : '';
+			//the enabled field is a boolean, allow only the values offered by the form
+			$sip_profile_enabled = in_array($_POST["sip_profile_enabled"] ?? '', ['true', 'false'], true) ? $_POST["sip_profile_enabled"] : '';
+			$sip_profile_description = is_string($_POST["sip_profile_description"] ?? null) ? $_POST["sip_profile_description"] : '';
+			$sip_profile_domains = is_array($_POST["sip_profile_domains"] ?? null) ? $_POST["sip_profile_domains"] : [];
+			$sip_profile_settings = is_array($_POST["sip_profile_settings"] ?? null) ? $_POST["sip_profile_settings"] : [];
+			$sip_profile_domains_delete = is_array($_POST["sip_profile_domains_delete"] ?? null) ? $_POST["sip_profile_domains_delete"] : [];
+			$sip_profile_settings_delete = is_array($_POST["sip_profile_settings_delete"] ?? null) ? $_POST["sip_profile_settings_delete"] : [];
 	}
 
 //process the user data and save it to the database
@@ -126,12 +127,21 @@
 				return;
 			}
 
-		//check for duplicate profile name
-			$sql = "select sip_profile_name from v_sip_profiles ".($action == 'update' ? "where sip_profile_name <> :sip_profile_name" : null);
-			if ($action == 'update') {
-				$parameters['sip_profile_name'] = $sip_profile_name;
+		//validate the sip profile name, it is used as a file name and in the sofia xml config
+			if (!empty($sip_profile_name) && (!is_string($sip_profile_name) || !preg_match('/^[a-zA-Z0-9_-]+$/u', $sip_profile_name))) {
+				message::add($text['message-sip_profile_name_invalid'] ?? 'Invalid SIP Profile Name', 'negative');
+				header('Location: sip_profiles.php');
+				exit;
 			}
-			$rows = $database->select($sql, $parameters, 'all');
+
+		//check for duplicate profile name, exclude the record being updated by its own
+			//uuid so that renaming a profile to an existing name is detected
+			$sql = "select sip_profile_name from v_sip_profiles ";
+			if ($action == 'update') {
+				$sql .= "where sip_profile_uuid <> :sip_profile_uuid ";
+				$parameters['sip_profile_uuid'] = $sip_profile_uuid;
+			}
+			$rows = $database->select($sql, $parameters ?? null, 'all');
 			if (!empty($rows) && @sizeof($rows) != 0) {
 				foreach ($rows as $array) {
 					$sip_profile_names[] = $array['sip_profile_name'];
@@ -149,7 +159,7 @@
 			}
 
 		//add the sip_profile_uuid
-			if (!is_uuid($_POST["sip_profile_uuid"])) {
+			if (!is_uuid($_POST["sip_profile_uuid"] ?? null)) {
 				$sip_profile_uuid = uuid();
 			}
 
@@ -263,7 +273,7 @@
 	}
 
 //pre-populate the form
-	if (!empty($_GET["id"]) && empty($_POST["persistformvar"])) {
+	if (is_string($_GET["id"] ?? null) && is_uuid($_GET["id"]) && empty($_POST["persistformvar"])) {
 		$sip_profile_uuid = $_GET["id"];
 		$sql = "select ";
 		$sql .= "sip_profile_name, ";
@@ -343,13 +353,13 @@
 		}
 		if (is_array($sip_profile_names) && @sizeof($sip_profile_names) != 0) {
 			//all profile names
-			$js_sip_profile_names['all'] = "const sip_profile_names_all = ['".implode("','", $sip_profile_names)."'];";
+			$js_sip_profile_names['all'] = "const sip_profile_names_all = ".json_encode(array_values($sip_profile_names), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP).";";
 			//other profile names
 			foreach ($sip_profile_names as $n => $name) {
 				if ($sip_profile_name == $name) { unset($sip_profile_names[$n]); }
 			}
 			if (is_array($sip_profile_names) && @sizeof($sip_profile_names) != 0) {
-				$js_sip_profile_names['other'] = "const sip_profile_names_other = ['".implode("','", $sip_profile_names)."'];";
+				$js_sip_profile_names['other'] = "const sip_profile_names_other = ".json_encode(array_values($sip_profile_names), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP).";";
 			}
 		}
 	}
@@ -436,7 +446,7 @@
 					'id'=>'btn_copy',
 					'style'=>'float: right; margin-left: 15px;',
 					'collapse'=>'never',
-					'onclick'=>"modal_close(); if (document.getElementById('new_profile_name').value != '' && !sip_profile_names_all.includes(document.getElementById('new_profile_name').value)) { window.location='sip_profile_copy.php?id=".urlencode($sip_profile_uuid)."&name=' + document.getElementById('new_profile_name').value; } else { display_message('".$text['message-sip_profile_unique']."', 'negative', 5000); }",
+					'onclick'=>"modal_close(); if (document.getElementById('new_profile_name').value != '' && !sip_profile_names_all.includes(document.getElementById('new_profile_name').value)) { window.location='sip_profile_copy.php?id=".urlencode($sip_profile_uuid)."&".$token['name']."=".$token['hash']."&name=' + document.getElementById('new_profile_name').value; } else { display_message('".$text['message-sip_profile_unique']."', 'negative', 5000); }",
 					]),
 				'onclose'=>"document.getElementById('new_profile_name').value = '';",
 				]);
@@ -494,7 +504,7 @@
 		$label_sip_profile_domain_alias = $row["sip_profile_domain_alias"] !== '' ? $text['label-'.($row["sip_profile_domain_alias"] === true ? 'true' : 'false')] : '';
 		$label_sip_profile_domain_parse = $row["sip_profile_domain_parse"] !== '' ? $text['label-'.($row["sip_profile_domain_parse"] === true ? 'true' : 'false')] : '';
 
-		echo "				<input type='hidden' name='sip_profile_domains[$x][sip_profile_domain_uuid]' value='".(!empty($row["sip_profile_domain_uuid"]) ? $row["sip_profile_domain_uuid"] : uuid())."'>\n";
+		echo "				<input type='hidden' name='sip_profile_domains[$x][sip_profile_domain_uuid]' value='".escape(!empty($row["sip_profile_domain_uuid"]) ? $row["sip_profile_domain_uuid"] : uuid())."'>\n";
 		echo "				<input type='hidden' name='sip_profile_domains[$x][sip_profile_uuid]' value='".escape($sip_profile_uuid)."'>\n";
 		echo "				<td class='vtablerow' style='".$bottom_border."' ".(permission_exists('sip_profile_domain_edit') ? "onclick=\"label_to_form('label_sip_profile_domain_name_$x','sip_profile_domain_name_$x');\"" : null)." nowrap='nowrap'>\n";
 		echo "					&nbsp; <label id='label_sip_profile_domain_name_$x'>".escape($row["sip_profile_domain_name"])."</label>\n";

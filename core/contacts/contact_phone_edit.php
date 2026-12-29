@@ -66,6 +66,21 @@
 		$contact_uuid = $_GET["contact_uuid"];
 	}
 
+	//verify the contact belongs to the domain
+	if (!empty($contact_uuid) && !permission_exists('contact_all')) {
+		$sql = "select contact_uuid from v_contacts ";
+		$sql .= "where (domain_uuid = :domain_uuid or domain_uuid is null) ";
+		$sql .= "and contact_uuid = :contact_uuid ";
+		$parameters['domain_uuid'] = $_SESSION['domain_uuid'];
+		$parameters['contact_uuid'] = $contact_uuid;
+		$row = $database->select($sql, $parameters, 'row');
+		if (empty($row)) {
+			echo "access denied";
+			exit;
+		}
+		unset($sql, $parameters, $row);
+	}
+
 //get http post variables and set them to php variables
 	if (!empty($_POST)) {
 		$phone_label = $_POST["phone_label"];
@@ -102,6 +117,21 @@
 				message::add($text['message-invalid_token'],'negative');
 				header('Location: contacts.php');
 				exit;
+			}
+
+		//verify the record belongs to the domain
+			if ($action == "update" && !empty($contact_phone_uuid)) {
+				$sql = "select contact_phone_uuid from v_contact_phones ";
+				$sql .= "where domain_uuid = :domain_uuid ";
+				$sql .= "and contact_phone_uuid = :contact_phone_uuid ";
+				$parameters['domain_uuid'] = $domain_uuid;
+				$parameters["contact_phone_uuid"] = $contact_phone_uuid;
+				$row = $database->select($sql, $parameters, 'row');
+				if (empty($row)) {
+					echo "access denied";
+					exit;
+				}
+				unset($sql, $parameters, $row);
 			}
 
 		//check for all required data
@@ -208,7 +238,7 @@
 					}
 
 				//redirect
-					header("Location: contact_edit.php?id=".escape($contact_uuid));
+					header("Location: contact_edit.php?id=".urlencode($contact_uuid));
 					exit;
 
 			}
@@ -254,17 +284,6 @@
 		$document['title'] = $text['title-contact_phones-add'];
 	}
 	require_once "resources/header.php";
-
-//javascript to toggle input/select boxes
-	echo "<script type='text/javascript'>\n";
-	echo "	function toggle_custom(field) {\n";
-	echo "		$('#'+field).toggle();\n";
-	echo "		document.getElementById(field).selectedIndex = 0;\n";
-	echo "		document.getElementById(field+'_custom').value = '';\n";
-	echo "		$('#'+field+'_custom').toggle();\n";
-	echo "		if ($('#'+field+'_custom').is(':visible')) { $('#'+field+'_custom').trigger('focus'); } else { $('#'+field).trigger('focus'); }\n";
-	echo "	}";
-	echo "</script>";
 
 //show the content
 	echo "<form method='post' name='frm' id='frm'>\n";

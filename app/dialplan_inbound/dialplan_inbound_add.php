@@ -17,7 +17,7 @@
 
 	The Initial Developer of the Original Code is
 	Mark J Crane <markjcrane@fusionpbx.com>
-	Portions created by the Initial Developer are Copyright (C) 2008-2025
+	Portions created by the Initial Developer are Copyright (C) 2008-2026
 	the Initial Developer. All Rights Reserved.
 
 	Contributor(s):
@@ -50,8 +50,6 @@
 	$limit = '';
 
 //get the http get values and set them as php variables
-	$order_by = $_GET["order_by"] ?? '';
-	$order = $_GET["order"] ?? '';
 	$action = $_GET["action"] ?? '';
 
 //initialize the destinations object
@@ -90,6 +88,7 @@
 		$destination_accountcode = '';
 
 		//use the destination_uuid to set the condition_expression_1
+		$destination_found = false;
 		if (is_uuid($destination_uuid)) {
 			$sql = "select * from v_destinations ";
 			$sql .= "where domain_uuid = :domain_uuid ";
@@ -103,6 +102,7 @@
 				$fax_uuid = $row["fax_uuid"];
 				$destination_carrier = $row["destination_carrier"] ?? null;
 				$destination_accountcode = $row["destination_accountcode"];
+				$destination_found = true;
 			}
 			unset($sql, $parameters, $row);
 		}
@@ -155,6 +155,16 @@
 		//remove the invalid characters from the extension name
 			$dialplan_name = str_replace(" ", "_", $dialplan_name);
 			$dialplan_name = str_replace("/", "", $dialplan_name);
+			//the name is written to the dialplan XML as an attribute value, remove the characters that break out of it
+			$dialplan_name = str_replace(array('<', '>', '"', "'", '&'), '', $dialplan_name);
+
+		//remove the invalid characters from the condition fields, they are written to the dialplan XML as attribute values
+			if (!empty($condition_field_1)) {
+				$condition_field_1 = str_replace(array('<', '>', '"', "'", '&'), '', $condition_field_1);
+			}
+			if (!empty($condition_field_2)) {
+				$condition_field_2 = str_replace(array('<', '>', '"', "'", '&'), '', $condition_field_2);
+			}
 
 		//set the context
 			$context = '$${domain_name}';
@@ -184,7 +194,7 @@
 			$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_uuid'] = $dialplan_uuid;
 			$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_tag'] = 'condition';
 			$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_type'] = $condition_field_1;
-			$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_data'] = $condition_expression_1;
+			$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_data'] = xml::escape($condition_expression_1);
 			$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_order'] = $y * 10;
 			$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_group'] = '0';
 
@@ -196,7 +206,7 @@
 				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_uuid'] = $dialplan_uuid;
 				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_tag'] = 'condition';
 				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_type'] = $condition_field_2;
-				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_data'] = $condition_expression_2;
+				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_data'] = xml::escape($condition_expression_2);
 				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_order'] = $y * 10;
 				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_group'] = '0';
 			}
@@ -209,7 +219,7 @@
 				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_uuid'] = $dialplan_uuid;
 				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_tag'] = 'action';
 				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_type'] = 'set';
-				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_data'] = 'accountcode='.$destination_accountcode;
+				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_data'] = 'accountcode='.xml::sanitize($destination_accountcode);
 				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_order'] = $y * 10;
 				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_group'] = '0';
 			}
@@ -222,7 +232,7 @@
 				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_uuid'] = $dialplan_uuid;
 				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_tag'] = 'action';
 				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_type'] = 'set';
-				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_data'] = 'carrier='.$destination_carrier;
+				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_data'] = 'carrier='.xml::sanitize($destination_carrier);
 				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_order'] = $y * 10;
 				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_group'] = '0';
 			}
@@ -235,7 +245,7 @@
 				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_uuid'] = $dialplan_uuid;
 				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_tag'] = 'action';
 				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_type'] = 'limit';
-				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_data'] = "hash \${domain_name} inbound ".$limit." !USER_BUSY";
+				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_data'] = "hash \${domain_name} inbound ".xml::sanitize($limit)." !USER_BUSY";
 				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_order'] = $y * 10;
 				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_group'] = '0';
 			}
@@ -248,7 +258,7 @@
 				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_uuid'] = $dialplan_uuid;
 				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_tag'] = 'action';
 				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_type'] = 'set';
-				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_data'] = "effective_caller_id_number=".$caller_id_outbound_prefix."\${caller_id_number}";
+				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_data'] = "effective_caller_id_number=".xml::sanitize($caller_id_outbound_prefix)."\${caller_id_number}";
 				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_order'] = $y * 10;
 				$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_group'] = '0';
 			}
@@ -305,7 +315,7 @@
 					$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_uuid'] = $dialplan_uuid;
 					$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_tag'] = 'action';
 					$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_type'] = 'set';
-					$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_data'] = "execute_on_tone_detect=transfer ".$fax_extension." XML ".$_SESSION["context"];
+					$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_data'] = "execute_on_tone_detect=transfer ".xml::sanitize($fax_extension)." XML ".$_SESSION["context"];
 					$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_order'] = $y * 10;
 					$array['dialplans'][$x]['dialplan_details'][$y]['dialplan_detail_group'] = '0';
 
@@ -391,7 +401,7 @@
 			}
 
 		//update the destination dialplan_uuid
-			if (is_uuid($destination_uuid)) {
+			if (is_uuid($destination_uuid) && $destination_found) {
 
 				$p = permissions::new();
 				$p->add('destination_edit', 'temp');
@@ -407,7 +417,7 @@
 			unset($array);
 
 		//remove temp permission, if exists
-			if (is_uuid($destination_uuid)) {
+			if (is_uuid($destination_uuid) && $destination_found) {
 				$p->delete('destination_edit', 'temp');
 			}
 
@@ -438,38 +448,6 @@
 //include the header
 	$document['title'] = $text['title-dialplan-inbound-add'];
 	require_once "resources/header.php";
-
-?>
-
-<script type="text/javascript">
-	function type_onchange(dialplan_detail_type) {
-		var field_value = document.getElementById(dialplan_detail_type).value;
-		if (dialplan_detail_type == "condition_field_1") {
-			if (field_value == "destination_number") {
-				document.getElementById("desc_condition_expression_1").innerHTML = "expression: 5551231234";
-			}
-			else if (field_value == "zzz") {
-				document.getElementById("desc_condition_expression_1").innerHTML = "";
-			}
-			else {
-				document.getElementById("desc_condition_expression_1").innerHTML = "";
-			}
-		}
-		if (dialplan_detail_type == "condition_field_2") {
-			if (field_value == "destination_number") {
-				document.getElementById("desc_condition_expression_2").innerHTML = "expression: 5551231234";
-			}
-			else if (field_value == "zzz") {
-				document.getElementById("desc_condition_expression_2").innerHTML = "";
-			}
-			else {
-				document.getElementById("desc_condition_expression_2").innerHTML = "";
-			}
-		}
-	}
-</script>
-
-<?php
 
 //show the content
 	echo "<form method='post' name='frm' id='frm'>\n";
@@ -579,7 +557,6 @@
 		echo "	</td>\n";
 		echo "	</tr>\n";
 		echo "	</table>\n";
-		echo "	<div id='desc_condition_expression_1'></div>\n";
 		echo "</td>\n";
 		echo "</tr>\n";
 
@@ -655,7 +632,6 @@
 		echo "	</td>\n";
 		echo "	</tr>\n";
 		echo "	</table>\n";
-		echo "	<div id='desc_condition_expression_2'></div>\n";
 		echo "</td>\n";
 		echo "</tr>\n";
 	}

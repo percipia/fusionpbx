@@ -315,7 +315,7 @@ if (!function_exists('fax_split_dtmf')) {
 				$fax_name = md5($_files['name'][$index]);
 
 				//rename the file
-				$attachment_file_name = $_files['name'][$index];
+				$attachment_file_name = basename($_files['name'][$index]);
 				if ($attachment_file_name != $fax_name.'.'.$fax_file_extension) {
 					rename($dir_fax_temp.'/'.$attachment_file_name, $dir_fax_temp.'/'.$fax_name.'.'.$fax_file_extension);
 				}
@@ -394,6 +394,7 @@ if (!function_exists('fax_split_dtmf')) {
 			}
 
 			//add blank page
+			$total_pages = $fax_page_count; //Starts total count with attachment pages
 			$pdf->AddPage('P', array($page_width, $page_height));
 
 			// content offset, if necessary
@@ -527,9 +528,12 @@ if (!function_exists('fax_split_dtmf')) {
 					$pdf->Write(0.3, format_phone($fax_caller_id_number));
 				}
 			}
-			if ($fax_page_count > 0) {
-				$pdf->Text($x + 2.0, $y + 2.6, $fax_page_count.' '.$text['label-fax-page'.(($fax_page_count > 1) ? 's' : null)]);
-			}
+			//if ($fax_page_count > 0) {
+				//$pdf->Text($x + 2.0, $y + 2.6, $fax_page_count.' '.$text['label-fax-page'.(($fax_page_count > 1) ? 's' : null)]);
+			//}
+			$total_pages = $fax_page_count + 1; // 1 = cover page add in the total
+			$pdf->Text($x + 2.0, $y + 2.6, $total_pages.' '.$text['label-fax-page'.(($total_pages > 1) ? 's' : null)]);
+
 			if (!empty($fax_subject)) {
 				$pdf->Text($x + 2.0, $y + 2.9, $fax_subject);
 			}
@@ -544,6 +548,7 @@ if (!function_exists('fax_split_dtmf')) {
 			}
 
 			$pages = $pdf->getNumPages();
+			$total_pages += $pages; // If your cover page expands into multiple pages (long message), those pages are added to total
 
 			if ($pages > 1) {
 				//save ynew for last page
@@ -892,24 +897,31 @@ if (!defined('STDIN')) {
 		if ($settings->get('contact','permissions', false)) {
 			if (is_array($user_group_uuids) && @sizeof($user_group_uuids) != 0) {
 				//only show contacts assigned to current user's group(s) and those not assigned to any group
-				$sql .= "and (";
+				$sql .= "and ( ";
+				// Assigned Users
 				$sql .= "	c.contact_uuid in ( ";
-				$sql .= "		select contact_uuid from v_contact_groups ";
+				$sql .= "		select contact_uuid from v_contact_users ";
 				$sql .= "		where (";
-				foreach ($user_group_uuids as $index => $user_group_uuid) {
-					$sql .= $or;
-					$sql .= "		group_uuid = :group_uuid_".$index." ";
-					$parameters['group_uuid_'.$index] = $user_group_uuid;
-					$or = " or ";
-				}
-				unset($user_group_uuids, $index, $user_group_uuid, $or);
+				$sql .= "           user_uuid = :user_uuid ";
 				$sql .= "		) ";
 				$sql .= "		and domain_uuid = :domain_uuid ";
 				$sql .= "	) ";
-				$sql .= "	or ";
-				$sql .= "	c.contact_uuid not in ( ";
+				$parameters['user_uuid'] = $user_uuid;
+				// Assigned Groups
+				$sql .= " or ";
+				$sql .= "	c.contact_uuid in ( ";
 				$sql .= "		select contact_uuid from v_contact_groups ";
-				$sql .= "		where domain_uuid = :domain_uuid ";
+				$sql .= "		where (";
+				$i = 0;
+				foreach ($user_group_uuids as $index => $user_group_uuid) {
+					$sql .= ($i > 0) ? " or " : "";
+					$sql .= "		group_uuid = :group_uuid_".$index." ";
+					$parameters['group_uuid_'.$index] = $user_group_uuid;
+					$i++;
+				}
+				unset($user_group_uuids, $index, $user_group_uuid);
+				$sql .= "		) ";
+				$sql .= "		and domain_uuid = :domain_uuid ";
 				$sql .= "	) ";
 				$sql .= ") ";
 			}
@@ -957,14 +969,24 @@ if (!defined('STDIN')) {
 
 		echo "	function toggle(field) {";
 		echo "		if (field == 'fax_recipient') {";
+		echo "			var searchable = document.getElementById('fax_recipient_select_search') ? '_search' : '';";
 		echo "			document.getElementById('fax_recipient_select').selectedIndex = 0;";
-		echo "			$('#fax_recipient_select').toggle();";
+		echo "			$('#fax_recipient_select' + searchable).toggle();";
 		echo "			$('#fax_recipient').toggle();";
-		echo "			if ($('#fax_recipient').is(':visible')) { $('#fax_recipient').trigger('focus'); } else { $('#fax_recipient_select').trigger('focus'); }";
+		echo "			if ($('#fax_recipient').is(':visible')) { $('#fax_recipient').trigger('focus'); } else { $('#fax_recipient_select' + searchable).trigger('focus'); }";
 		echo "		}";
 		echo "	}";
 
 		echo "	function contact_load(obj_sel) {";
+		echo "		var searchable_select = document.getElementById('fax_recipient_select_search');";
+		echo "		if (searchable_select) {";
+		echo "			var input = searchable_select.querySelector('input');";
+		echo "			if (input.value == '') {";
+		echo "				return false;";
+		echo "			} else {";
+		echo "				searchable_select.style.display='none';";
+		echo "			}";
+		echo "		}";
 		echo "		obj_sel.style.display='none';";
 		echo "		document.getElementById('fax_recipient').style.display='';";
 		echo "		var selected_option_value = obj_sel.options[obj_sel.selectedIndex].value;";
@@ -1050,7 +1072,7 @@ if (!defined('STDIN')) {
 		echo "</td>\n";
 		echo "<td class='vtable' align='left'>\n";
 		if (is_array($contacts) && @sizeof($contacts) != 0) {
-			echo "	<select class='formfld' style='display: none;' id='fax_recipient_select' onchange='contact_load(this);'>\n";
+			echo "	<select class='formfld searchable_select' style='display: none;' id='fax_recipient_select' onchange='contact_load(this);'>\n";
 			echo "		<option value=''></option>\n";
 			if (is_array($contact_labels) && @sizeof($contact_labels) != 0) {
 				foreach ($contact_labels as $index => $contact_label) {

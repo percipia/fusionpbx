@@ -49,10 +49,10 @@
 
 //get http post variables and set them to php variables
 	if (!empty($_POST) && count($_POST) > 0) {
-		$menu_uuid = $_POST["menu_uuid"] ?? null;
-		$menu_name = $_POST["menu_name"];
-		$menu_language = $_POST["menu_language"];
-		$menu_description = $_POST["menu_description"];
+		$menu_uuid = is_string($_POST["menu_uuid"] ?? null) ? $_POST["menu_uuid"] : null;
+		$menu_name = is_string($_POST["menu_name"] ?? null) ? $_POST["menu_name"] : '';
+		$menu_language = is_string($_POST["menu_language"] ?? null) ? $_POST["menu_language"] : '';
+		$menu_description = is_string($_POST["menu_description"] ?? null) ? $_POST["menu_description"] : '';
 	}
 
 //process the http post
@@ -105,6 +105,54 @@
 			} //if ($action == "add")
 
 			if ($action == "update") {
+				//update menu item order if drag and drop was used
+					if (!empty($_POST['menu_item_order']) && is_string($_POST['menu_item_order'])) {
+						$menu_item_order = explode(",", $_POST["menu_item_order"]);
+
+						foreach ($menu_item_order as $y => $item) {
+							$parts = explode("|", $item);
+							if (@sizeof($parts) != 3) {
+								continue;
+							}
+							list($uuid, $parent_uuid, $order) = $parts;
+
+							//only accept a menu item of the current menu with a numeric order, the values come from the post array
+							if (!is_uuid($uuid) || !is_numeric($order)) {
+								continue;
+							}
+							$sql = "select menu_item_uuid from v_menu_items ";
+							$sql .= "where menu_uuid = :menu_uuid ";
+							$sql .= "and menu_item_uuid = :menu_item_uuid ";
+							$parameters['menu_uuid'] = $menu_uuid;
+							$parameters['menu_item_uuid'] = $uuid;
+							$menu_item_exists = $database->select($sql, $parameters, 'column');
+							unset($sql, $parameters);
+							if (empty($menu_item_exists)) {
+								continue;
+							}
+
+							//the parent must be a menu item of the current menu or null
+							$menu_item_parent_uuid = null;
+							if (is_uuid($parent_uuid)) {
+								$sql = "select menu_item_uuid from v_menu_items ";
+								$sql .= "where menu_uuid = :menu_uuid ";
+								$sql .= "and menu_item_uuid = :menu_item_parent_uuid ";
+								$parameters['menu_uuid'] = $menu_uuid;
+								$parameters['menu_item_parent_uuid'] = $parent_uuid;
+								$parent_exists = $database->select($sql, $parameters, 'column');
+								unset($sql, $parameters);
+								if (!empty($parent_exists)) {
+									$menu_item_parent_uuid = $parent_uuid;
+								}
+							}
+
+							$array['menu_items'][$y]['menu_uuid'] = $menu_uuid;
+							$array['menu_items'][$y]['menu_item_uuid'] = $uuid;
+							$array['menu_items'][$y]['menu_item_parent_uuid'] = $menu_item_parent_uuid;
+							$array['menu_items'][$y]['menu_item_order'] = $order;
+						}
+					}
+
 				//update the menu
 					$array['menus'][0]['menu_uuid'] = $menu_uuid;
 					$array['menus'][0]['menu_name'] = $menu_name;
@@ -141,6 +189,10 @@
 	$object = new token;
 	$token = $object->create($_SERVER['PHP_SELF']);
 
+//create tokens for the reload and restore scripts (each validates against its own path)
+	$token_reload = $object->create(dirname($_SERVER['PHP_SELF']) . '/menu_reload.php');
+	$token_restore = $object->create(dirname($_SERVER['PHP_SELF']) . '/menu_restore_default.php');
+
 //show the header
 	$document['title'] = $text['title-menu'];
 	require_once "resources/header.php";
@@ -152,7 +204,7 @@
 	echo "	<div class='heading'><b>".$text['header-menu']."</b></div>\n";
 	echo "	<div class='actions'>\n";
 	echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$settings->get('theme', 'button_icon_back'),'id'=>'btn_back','collapse'=>'hide-xs','link'=>'menu.php']);
-	echo button::create(['type'=>'button','label'=>$text['button-reload'],'icon'=>$settings->get('theme', 'button_icon_reload'),'collapse'=>'hide-xs','style'=>'margin-left: 15px;','link'=>'menu_reload.php?menu_uuid='.urlencode($menu_uuid ?? '').'&menu_language='.urlencode($menu_language ?? '')]);
+	echo button::create(['type'=>'button','label'=>$text['button-reload'],'icon'=>$settings->get('theme', 'button_icon_reload'),'collapse'=>'hide-xs','style'=>'margin-left: 15px;','link'=>'menu_reload.php?menu_uuid='.urlencode($menu_uuid ?? '').'&menu_language='.urlencode($menu_language ?? '').'&'.$token_reload['name'].'='.$token_reload['hash']]);
 	if (permission_exists('menu_restore') && $action == "update") {
 		echo button::create(['type'=>'button','label'=>$text['button-restore_default'],'icon'=>'undo-alt','collapse'=>'hide-xs','onclick'=>"modal_open('modal-restore','btn_restore');"]);
 	}
@@ -162,7 +214,7 @@
 	echo "</div>\n";
 
 	if (permission_exists('menu_restore') && $action == "update") {
-		echo modal::create(['id'=>'modal-restore','type'=>'confirmation','message'=>$text['confirm-restore'],'actions'=>button::create(['type'=>'button','label'=>$text['button-continue'],'icon'=>'check','id'=>'btn_restore','style'=>'float: right; margin-left: 15px;','collapse'=>'never','link'=>'menu_restore_default.php?menu_uuid='.urlencode($menu_uuid).'&menu_language='.urlencode($menu_language),'onclick'=>'modal_close();'])]);
+		echo modal::create(['id'=>'modal-restore','type'=>'confirmation','message'=>$text['confirm-restore'],'actions'=>button::create(['type'=>'button','label'=>$text['button-continue'],'icon'=>'check','id'=>'btn_restore','style'=>'float: right; margin-left: 15px;','collapse'=>'never','link'=>'menu_restore_default.php?menu_uuid='.urlencode($menu_uuid).'&menu_language='.urlencode($menu_language).'&'.$token_restore['name'].'='.$token_restore['hash'],'onclick'=>'modal_close();'])]);
 	}
 
 	echo $text['description-menu']."\n";
@@ -212,6 +264,9 @@
 		echo "<input type='hidden' name='menu_uuid' value='".escape($menu_uuid)."'>\n";
 	}
 	echo "<input type='hidden' name='".$token['name']."' value='".$token['hash']."'>\n";
+
+	//menu item drag and drop
+	echo "<input type='hidden' id='menu_item_order' name='menu_item_order' value='' />\n";
 
 	echo "</form>";
 

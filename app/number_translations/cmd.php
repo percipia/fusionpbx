@@ -34,9 +34,21 @@
 		exit;
 	}
 
+//add multi-lingual support
+	$language = new text;
+	$text = $language->get();
+
+//validate the token
+	$token = new token;
+	if (!$token->validate($_SERVER['PHP_SELF'])) {
+		message::add($text['message-invalid_token'],'negative');
+		header('Location: number_translations.php');
+		exit;
+	}
+
 //set the variables
-	$cmd = $_GET['cmd'];
-	$rdr = $_GET['rdr'];
+	$cmd = is_string($_GET['cmd'] ?? null) ? $_GET['cmd'] : '';
+	$rdr = is_string($_GET['rdr'] ?? null) ? $_GET['rdr'] : '';
 
 //create the event socket connection
 	$esl = event_socket::create();

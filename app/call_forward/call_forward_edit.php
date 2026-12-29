@@ -17,7 +17,7 @@
 
 	The Initial Developer of the Original Code is
 	Mark J Crane <markjcrane@fusionpbx.com>
-	Portions created by the Initial Developer are Copyright (C) 2008-2025
+	Portions created by the Initial Developer are Copyright (C) 2008-2026
 	the Initial Developer. All Rights Reserved.
 
 	Contributor(s):
@@ -48,6 +48,37 @@
 	$language = new text;
 	$text = $language->get();
 
+// Set variables from GET parameters
+	$page = is_numeric($_GET['page'] ?? '') ? $_GET['page'] : 0;
+	$order_by = preg_replace('#[^a-zA-Z0-9_\-]#', '', is_string($_GET['order_by'] ?? null) ? $_GET['order_by'] : '');
+	$order = ($_GET['order'] ?? '') === 'desc' ? 'desc' : 'asc';
+	$search = is_string($_GET['search'] ?? null) ? $_GET['search'] : '';
+	$show = is_string($_GET['show'] ?? null) ? $_GET['show'] : '';
+
+//limit the order by to the columns shown in the list
+	if (!in_array($order_by, ['extension'], true)) {
+		$order_by = '';
+	}
+
+// Build the query string
+	$param = [];
+	if (!empty($page)) {
+		$param['page'] = $page;
+	}
+	if (!empty($_GET['order_by'])) {
+		$param['order_by'] = $order_by;
+	}
+	if (!empty($_GET['order'])) {
+		$param['order'] = $order;
+	}
+	if (!empty($search)) {
+		$param['search'] = $search;
+	}
+	if (!empty($show) && $show == 'all' && permission_exists('call_forward_all')) {
+		$param['show'] = $show;
+	}
+	$query_string = http_build_query($param);
+
 //define the destination_select function
 	function destination_select($select_name, $select_value, $select_default) {
 		if (empty($select_value)) { $select_value = $select_default; }
@@ -60,8 +91,12 @@
 		echo "</select>\n";
 	}
 
-//get the extension_uuid
-	$extension_uuid = $_REQUEST["id"];
+//get the extension_uuid, it must be a valid uuid to be used in the query
+	$extension_uuid = is_string($_REQUEST["id"] ?? null) ? trim($_REQUEST["id"]) : '';
+	if (!is_uuid($extension_uuid)) {
+		echo "access denied";
+		exit;
+	}
 
 //get the extension number
 	$sql = "select * from v_extensions ";
@@ -116,40 +151,69 @@
 	if (!empty($_POST) && empty($_POST["persistformvar"])) {
 
 		//get http post variables and set them to php variables
-			$forward_all_enabled = filter_var($_POST["forward_all_enabled"], FILTER_VALIDATE_BOOLEAN);
-			$forward_all_destination = $_POST["forward_all_destination"];
-			$forward_busy_enabled = filter_var($_POST["forward_busy_enabled"], FILTER_VALIDATE_BOOLEAN);
-			$forward_busy_destination = $_POST["forward_busy_destination"];
-			$forward_no_answer_enabled = filter_var($_POST["forward_no_answer_enabled"], FILTER_VALIDATE_BOOLEAN);
-			$forward_no_answer_destination = $_POST["forward_no_answer_destination"];
-			$forward_user_not_registered_enabled = filter_var($_POST["forward_user_not_registered_enabled"], FILTER_VALIDATE_BOOLEAN);
-			$forward_user_not_registered_destination = $_POST["forward_user_not_registered_destination"];
-			$do_not_disturb = filter_var($_POST["do_not_disturb"], FILTER_VALIDATE_BOOLEAN);
+			$forward_all_enabled = filter_var($_POST["forward_all_enabled"] ?? null, FILTER_VALIDATE_BOOLEAN);
+			$forward_all_destination = is_string($_POST["forward_all_destination"] ?? null) ? $_POST["forward_all_destination"] : '';
+			$forward_busy_enabled = filter_var($_POST["forward_busy_enabled"] ?? null, FILTER_VALIDATE_BOOLEAN);
+			$forward_busy_destination = is_string($_POST["forward_busy_destination"] ?? null) ? $_POST["forward_busy_destination"] : '';
+			$forward_no_answer_enabled = filter_var($_POST["forward_no_answer_enabled"] ?? null, FILTER_VALIDATE_BOOLEAN);
+			$forward_no_answer_destination = is_string($_POST["forward_no_answer_destination"] ?? null) ? $_POST["forward_no_answer_destination"] : '';
+			$forward_user_not_registered_enabled = filter_var($_POST["forward_user_not_registered_enabled"] ?? null, FILTER_VALIDATE_BOOLEAN);
+			$forward_user_not_registered_destination = is_string($_POST["forward_user_not_registered_destination"] ?? null) ? $_POST["forward_user_not_registered_destination"] : '';
+			$do_not_disturb = filter_var($_POST["do_not_disturb"] ?? null, FILTER_VALIDATE_BOOLEAN);
 
-			$cid_name_prefix = $_POST["cid_name_prefix"] ?? '';
-			$cid_number_prefix = $_POST["cid_number_prefix"] ?? '';
-			$follow_me_enabled = filter_var($_POST["follow_me_enabled"], FILTER_VALIDATE_BOOLEAN);
-			$follow_me_ignore_busy = filter_var($_POST["follow_me_ignore_busy"], FILTER_VALIDATE_BOOLEAN);
+			//sanitize the call forward destinations, they are dialed by the switch and
+			//are also sent to the phone in the feature event notify
+			$forward_all_destination = preg_replace('#[^\*0-9]#', '', $forward_all_destination);
+			$forward_busy_destination = preg_replace('#[^\*0-9]#', '', $forward_busy_destination);
+			$forward_no_answer_destination = preg_replace('#[^\*0-9]#', '', $forward_no_answer_destination);
+			$forward_user_not_registered_destination = preg_replace('#[^\*0-9]#', '', $forward_user_not_registered_destination);
 
-			$n = 0;
+			$cid_name_prefix = is_string($_POST["cid_name_prefix"] ?? null) ? $_POST["cid_name_prefix"] : '';
+			$cid_number_prefix = is_string($_POST["cid_number_prefix"] ?? null) ? $_POST["cid_number_prefix"] : '';
+			$follow_me_enabled = filter_var($_POST["follow_me_enabled"] ?? null, FILTER_VALIDATE_BOOLEAN);
+			$follow_me_ignore_busy = filter_var($_POST["follow_me_ignore_busy"] ?? null, FILTER_VALIDATE_BOOLEAN);
+
+			//sanitize the caller ID prefixes, they are placed in front of the caller ID
+			//name and number by the switch so restrict them to safe characters
+			if (permission_exists('follow_me_cid_name_prefix')) {
+				$cid_name_prefix = preg_replace('/[^\p{L}\p{N} \-.&()#]/u', '', $cid_name_prefix);
+			}
+			else {
+				$cid_name_prefix = null;
+			}
+			if (permission_exists('follow_me_cid_number_prefix')) {
+				$cid_number_prefix = preg_replace('#[^+*0-9]#', '', $cid_number_prefix);
+			}
+			else {
+				$cid_number_prefix = null;
+			}
+
+			//sanitize the follow me destinations, they are dialed by the switch
+			$destinations = [];
 			$destination_found = false;
-			foreach ($_POST["destinations"] as $field) {
-				$destinations[$n]['uuid'] = $field['uuid'];
-				$destinations[$n]['destination'] = $field['destination'];
-				$destinations[$n]['delay'] = $field['delay'];
-				$destinations[$n]['prompt'] = $field['prompt'];
-				$destinations[$n]['timeout'] = $field['timeout'];
-				if (isset($field['destination'])) {
-					$destination_found = true;
+			if (is_array($_POST["destinations"] ?? null)) {
+				$n = 0;
+				foreach ($_POST["destinations"] as $field) {
+					if (!is_array($field)) {
+						continue;
+					}
+					$destinations[$n]['uuid'] = is_uuid($field['uuid'] ?? null) ? $field['uuid'] : '';   //empty when adding a new destination record
+					$destinations[$n]['destination'] = is_string($field['destination'] ?? null) ? preg_replace('#[^\*0-9]#', '', $field['destination']) : '';
+					$destinations[$n]['delay'] = is_numeric($field['delay'] ?? null) ? (int) $field['delay'] : 0;
+					$destinations[$n]['prompt'] = ($field['prompt'] ?? '') === '1' ? '1' : '';
+					$destinations[$n]['timeout'] = is_numeric($field['timeout'] ?? null) ? (int) $field['timeout'] : 30;
+					if (isset($field['destination'])) {
+						$destination_found = true;
+					}
+					$n++;
 				}
-				$n++;
 			}
 
 		//validate the token
 			$token = new token;
 			if (!$token->validate($_SERVER['PHP_SELF'])) {
 				message::add($text['message-invalid_token'],'negative');
-				header('Location: call_forward.php');
+				header('Location: call_forward.php'.($query_string ? '?'.$query_string : ''));
 				exit;
 			}
 
@@ -170,11 +234,6 @@
 
 		//call forward config
 			if (permission_exists('call_forward')) {
-				//sanitize the destinations
-				$forward_all_destination = preg_replace('#[^\*0-9]#', '', $forward_all_destination);
-				$forward_busy_destination = preg_replace('#[^\*0-9]#', '', $forward_busy_destination);
-				$forward_no_answer_destination = preg_replace('#[^\*0-9]#', '', $forward_no_answer_destination);
-				$forward_user_not_registered_destination = preg_replace('#[^\*0-9]#', '', $forward_user_not_registered_destination);
 
 				//build the array
 				$array['extensions'][0]['domain_uuid'] = $_SESSION['domain_uuid'];
@@ -211,32 +270,40 @@
 				//build the follow me array
 					$array['follow_me'][0]['domain_uuid'] = $_SESSION['domain_uuid'];
 					$array['follow_me'][0]['follow_me_uuid'] = $follow_me_uuid;
-					$array['follow_me'][0]['cid_name_prefix'] = $cid_name_prefix;
-					$array['follow_me'][0]['cid_number_prefix'] = $cid_number_prefix;
-					$array['follow_me'][0]['follow_me_ignore_busy'] = $follow_me_ignore_busy ? 'true' : 'false';
+					if (permission_exists('follow_me_cid_name_prefix')) {
+						$array['follow_me'][0]['cid_name_prefix'] = $cid_name_prefix;
+					}
+					if (permission_exists('follow_me_cid_number_prefix')) {
+						$array['follow_me'][0]['cid_number_prefix'] = $cid_number_prefix;
+					}
+					if (permission_exists('follow_me_ignore_busy')) {
+						$array['follow_me'][0]['follow_me_ignore_busy'] = $follow_me_ignore_busy ? 'true' : 'false';
+					}
 					$array['follow_me'][0]['follow_me_enabled'] = ($destination_found && $follow_me_enabled) ? 'true' : 'false';
 
 					$d = 0;
 					$destination_found = false;
 					foreach ($destinations as $field) {
 						if (!empty($field['destination'])) {
-							//sanitize the destination
-							$field['destination'] = preg_replace('#[^\*0-9]#', '', $field['destination']);
-
 							//build the array
 							$array['follow_me'][0]['follow_me_destinations'][$d]['domain_uuid'] = $_SESSION['domain_uuid'];
 							$array['follow_me'][0]['follow_me_destinations'][$d]['follow_me_uuid'] = $follow_me_uuid;
-							$array['follow_me'][0]['follow_me_destinations'][$d]['follow_me_destination_uuid'] = $field['uuid'];
+							$array['follow_me'][0]['follow_me_destinations'][$d]['follow_me_destination_uuid'] = is_uuid($field['uuid']) ? $field['uuid'] : uuid();
 							$array['follow_me'][0]['follow_me_destinations'][$d]['follow_me_destination'] = $field['destination'];
 							$array['follow_me'][0]['follow_me_destinations'][$d]['follow_me_delay'] = $field['delay'];
-							$array['follow_me'][0]['follow_me_destinations'][$d]['follow_me_prompt'] = $field['prompt'];
+							if (permission_exists('follow_me_prompt')) {
+								$array['follow_me'][0]['follow_me_destinations'][$d]['follow_me_prompt'] = $field['prompt'];
+							}
 							$array['follow_me'][0]['follow_me_destinations'][$d]['follow_me_timeout'] = $field['timeout'];
 							$array['follow_me'][0]['follow_me_destinations'][$d]['follow_me_order'] = $d;
 							$destination_found = true;
 							$d++;
 						}
 						else {
-							$follow_me_delete_uuids[] = $field['uuid'];
+							//delete the destination record when it has a valid uuid
+							if (is_uuid($field['uuid'])) {
+								$follow_me_delete_uuids[] = $field['uuid'];
+							}
 						}
 					}
 			}
@@ -254,8 +321,12 @@
 
 		//delete empty destination records
 			if (!empty($follow_me_delete_uuids)) {
+				$d = 0;
 				foreach ($follow_me_delete_uuids as $follow_me_delete_uuid) {
-					$array['follow_me_destinations'][]['follow_me_destination_uuid'] = $follow_me_delete_uuid;
+					$array['follow_me_destinations'][$d]['domain_uuid'] = $_SESSION['domain_uuid'];
+					$array['follow_me_destinations'][$d]['follow_me_uuid'] = $follow_me_uuid;
+					$array['follow_me_destinations'][$d]['follow_me_destination_uuid'] = $follow_me_delete_uuid;
+					$d++;
 				}
 				$database->delete($array);
 				unset($array);
@@ -330,6 +401,7 @@
 
 		//send feature event notify to the phone
 			if ($settings->get('device', 'feature_sync', false)) {
+				$call_timeout = '30';
 				$ring_count = ceil($call_timeout / 6);
 				$feature_event_notify = new feature_event_notify;
 				$feature_event_notify->domain_name = $_SESSION['domain_name'];
@@ -425,7 +497,7 @@
 			message::add($text['confirm-update']);
 
 		// redirect
-			header('Location: call_forward_edit.php?id='.$extension_uuid);
+			header('Location: call_forward_edit.php?id='.$extension_uuid.($query_string ? '&'.$query_string : ''));
 			exit;
 
 	}
@@ -517,16 +589,13 @@
 	$object = new token;
 	$token = $object->create($_SERVER['PHP_SELF']);
 
-//save the back button location using referer
-	$back_destination = "window.location.href='" . ($_SESSION['call_forward_back'] ?? "/app/call_forward/call_forward.php") . "'";
-
 //show the content
 	echo "<form method='post' name='frm' id='frm'>\n";
 
 	echo "<div class='action_bar' id='action_bar'>\n";
 	echo "	<div class='heading'><b>".$text['title-call_forward']."</b></div>\n";
 	echo "	<div class='actions'>\n";
-	echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$settings->get('theme', 'button_icon_back'),'id'=>'btn_back','onclick'=>$back_destination]);
+	echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$settings->get('theme', 'button_icon_back'),'id'=>'btn_back','link'=>'call_forward.php'.($query_string ? '?'.$query_string : '')]);
 	echo button::create(['type'=>'submit','label'=>$text['button-save'],'icon'=>$settings->get('theme', 'button_icon_save'),'id'=>'btn_save','style'=>'margin-left: 15px;']);
 	echo "	</div>\n";
 	echo "	<div style='clear: both;'></div>\n";
@@ -549,7 +618,7 @@
 	echo "				document.getElementById('forward_all_destination').focus();\n";
 	echo "          	document.getElementById('follow_me_enabled').value = 'false';\n";
 	echo "          	document.getElementById('do_not_disturb').value = 'false';\n";
-	echo "				$('#div_follow_me_settings').slideUp('fast');\n";
+	echo "				ui_effects.slide_up('div_follow_me_settings', 200);\n";
 	echo "          }\n";
 	echo "		}\n";
 	echo "	</script>\n";
@@ -670,11 +739,11 @@
 	echo "	<script>\n";
 	echo "		function changed_follow_me() {\n";
 	echo "			if (document.getElementById('follow_me_enabled').value == 'true'){\n";
-	echo "          	$('#div_follow_me_settings').slideDown('fast');\n";
+	echo "          	ui_effects.slide_down('div_follow_me_settings', 200);\n";
 	echo "          	document.getElementById('forward_all_enabled').value = 'false';\n";
 	echo "          	document.getElementById('do_not_disturb').value = 'false';\n";
 	echo "          } else {\n";
-	echo "          	$('#div_follow_me_settings').slideUp('fast');\n";
+	echo "          	ui_effects.slide_up('div_follow_me_settings', 200);\n";
 	echo "          }\n";
 	echo "		}\n";
 	echo "	</script>\n";

@@ -35,48 +35,56 @@ class websocket_service extends service {
 
 	/**
 	 * Address to bind to. (Default 8080)
+	 *
 	 * @var string
 	 */
 	protected $ip;
 
 	/**
 	 * Port to bind to. (Default 0.0.0.0 - all PHP detected IP addresses of the system)
+	 *
 	 * @var int
 	 */
 	protected $port;
 
 	/**
 	 * Resource or stream of the server socket binding
+	 *
 	 * @var resource|stream
 	 */
 	protected $server_socket;
 
 	/**
 	 * List of connected client sockets
+	 *
 	 * @var array
 	 */
 	protected $clients;
 
 	/**
 	 * Used to track on_message events
+	 *
 	 * @var array
 	 */
 	protected $message_callbacks;
 
 	/**
 	 * Used to track on_connect events
+	 *
 	 * @var array
 	 */
 	protected $connect_callbacks;
 
 	/**
 	 * Used to track on_disconnect events
+	 *
 	 * @var array
 	 */
 	protected $disconnect_callbacks;
 
 	/**
 	 * Used to track switch listeners or other socket connection types
+	 *
 	 * @var array
 	 */
 	protected $listeners;
@@ -91,6 +99,7 @@ class websocket_service extends service {
 
 	/**
 	 * Array of registered services
+	 *
 	 * @var array
 	 */
 	private $services;
@@ -101,18 +110,19 @@ class websocket_service extends service {
 
 	/**
 	 * Reload settings
+	 *
 	 * @return void
 	 * @throws \RuntimeException
 	 * @access protected
 	 */
 	public function reload_settings(): void {
 		// Initialize tracking arrays
-		$this->listeners = [];
-		$this->clients = [];
-		$this->message_callbacks = [];
-		$this->connect_callbacks = [];
+		$this->listeners            = [];
+		$this->clients              = [];
+		$this->message_callbacks    = [];
+		$this->connect_callbacks    = [];
 		$this->disconnect_callbacks = [];
-		$this->subscribers = [];
+		$this->subscribers          = [];
 
 		$settings = new settings(['database' => database::new(['config' => config::load()])]);
 
@@ -124,7 +134,7 @@ class websocket_service extends service {
 		// Save the setting
 		$this->ip = $ip;
 
-		$port = intval($settings->get('websocket_server', 'bind_port', 8080));
+		$port = intval($settings->get('websocket_server', 'bind_port', 8081));
 		if (empty($port)) {
 			throw new \RuntimeException("ERROR: Port address not specified");
 		}
@@ -135,6 +145,7 @@ class websocket_service extends service {
 
 	/**
 	 * Display the version on the console
+	 *
 	 * @return void
 	 * @access protected
 	 */
@@ -144,11 +155,12 @@ class websocket_service extends service {
 
 	/**
 	 * Set extra command options from the command line
+	 *
 	 * @access protected
 	 */
 	protected static function set_command_options() {
-		//TODO: ip address
-		//TODO: port
+		// TODO: ip address
+		// TODO: port
 	}
 
 	/**
@@ -171,6 +183,13 @@ class websocket_service extends service {
 		}
 	}
 
+	/**
+	 * Retrieves a subscriber object from the given socket ID.
+	 *
+	 * @param mixed $socket The socket ID to search for
+	 *
+	 * @return subscriber|null The matching subscriber, or null if not found
+	 */
 	private function get_subscriber_from_socket_id($socket): ?subscriber {
 		$subscriber = null;
 		// Get the subscriber based on their socket ID
@@ -183,6 +202,16 @@ class websocket_service extends service {
 		return $subscriber;
 	}
 
+	/**
+	 * Authenticate a subscriber based on the provided token and message.
+	 *
+	 * @param subscriber        $subscriber The subscriber to authenticate.
+	 * @param websocket_message $message    The message containing the authentication token.
+	 *
+	 * @return bool Whether the authentication was successful or not.
+	 * @throws \socket_disconnected_exception
+	 * @throws \subscriber_token_expired_exception
+	 */
 	private function authenticate_subscriber(subscriber $subscriber, websocket_message $message) {
 		$this->info("Authenticating client: $subscriber->id");
 
@@ -206,9 +235,10 @@ class websocket_service extends service {
 				foreach ($subscriptions as $subscribed_to) {
 					if (isset($this->services[$subscribed_to])) {
 						$subscriber_service = $this->services[$subscribed_to];
-						$class_name = $subscriber_service->service_class();
+						$class_name         = $subscriber_service->service_class();
 						// Make sure we can call the 'create_filter_chain_for' method
 						if (is_a($class_name, 'websocket_service_interface', true)) {
+							$this->debug('Creating filter chain for subscriber ' . $subscriber->id . ' for service ' . $subscriber_service->service_name() . ' using class ' . $class_name);
 							try {
 								// Call the service class method to validate the subscriber
 								$filter = $class_name::create_filter_chain_for($subscriber);
@@ -238,6 +268,14 @@ class websocket_service extends service {
 		return;
 	}
 
+	/**
+	 * Broadcast a message to all subscribers except the specified broadcaster.
+	 *
+	 * @param subscriber             $broadcaster The subscriber that is broadcasting the message.
+	 * @param websocket_message|null $message     The message being broadcasted. If null, do nothing.
+	 *
+	 * @return void
+	 */
 	private function broadcast_service_message(subscriber $broadcaster, ?websocket_message $message = null) {
 
 		$this->debug("Processing Broadcast");
@@ -267,6 +305,18 @@ class websocket_service extends service {
 			// Filter subscribers to only the ones subscribed to the service name
 			$send_to = $this->filter_subscribers($subscribers, $message, $service_name);
 
+			// When the service targets one user, limit delivery to that user's connections.
+			// The user uuid comes from the authenticated token attached by this server so a
+			// service cannot impersonate another user and a client cannot forge it.
+			$target_user_uuid = (string) $message->user_uuid();
+			if ($target_user_uuid !== '') {
+				$send_to = array_values(array_filter($send_to, function ($subscriber) use ($target_user_uuid) {
+					return $subscriber->get_user_uuid() === $target_user_uuid;
+				}));
+				// Do not leak the routing key to the browser
+				$message->user_uuid('');
+			}
+
 			// Send the message to the filtered subscribers
 			foreach ($send_to as $subscriber) {
 				try {
@@ -277,10 +327,18 @@ class websocket_service extends service {
 					$this->info("Subscriber $ste->subscriber_id token expired");
 					// Subscriber token has expired so disconnect them
 					$this->handle_disconnect($subscriber->socket_id());
+				} catch (subscriber_not_subscribed_exception $snse) {
+					// Subscriber can issue requests to a service without being subscribed
+					// to service broadcasts; skip and continue fan-out.
+					$this->debug("Skipping subscriber {$snse->subscriber_id}: not subscribed to service '{$message->service_name}'");
+				} catch (socket_disconnected_exception $sde) {
+					$this->info("Subscriber $sde->id disconnected during broadcast");
+					$this->handle_disconnect($subscriber->socket_id());
+				} catch (\Throwable $e) {
+					$this->warning("Broadcast send failed for subscriber {$subscriber->id}: " . $e->getMessage());
 				}
 			}
-		}
-		// Route a specific request from a service back to a subscriber
+		} // Route a specific request from a service back to a subscriber
 		else {
 			// Get the subscriber object hash
 			$object_id = $message->resource_id;
@@ -288,6 +346,8 @@ class websocket_service extends service {
 				$subscriber = $this->subscribers[$object_id];
 				// Remove the resource_id from the message
 				$message->resource_id('');
+				// Remove the routing key used to target this user's connections
+				$message->user_uuid('');
 				// TODO: Fix removal of request_id
 				//$message->request_id('');
 				// Return the requested results back to the subscriber
@@ -299,9 +359,11 @@ class websocket_service extends service {
 
 	/**
 	 * Filters subscribers based on the service name given
-	 * @param array $subscribers
+	 *
+	 * @param array             $subscribers
 	 * @param websocket_message $message
-	 * @param string $service_name
+	 * @param string            $service_name
+	 *
 	 * @return array List of subscriber objects or an empty array if there are no subscribers to that service name
 	 */
 	private function filter_subscribers(array $subscribers, websocket_message $message, string $service_name): array {
@@ -309,8 +371,8 @@ class websocket_service extends service {
 
 		foreach ($subscribers as $subscriber) {
 			$caller_context = strtolower($message->caller_context ?? '');
-			if (!empty($caller_context) && $subscriber->has_subscribed_to($service_name) && ($subscriber->show_all || $caller_context === $subscriber->domain_name || $caller_context === 'public' || $caller_context === 'default'
-					)
+			if (!empty($caller_context) && $subscriber->has_subscribed_to($service_name) && ($subscriber->has_debug_subscribe_all() || $caller_context === $subscriber->domain_name || $caller_context === 'public' || $caller_context === 'default'
+				)
 			) {
 				$filtered[] = $subscriber;
 			} else {
@@ -324,13 +386,15 @@ class websocket_service extends service {
 
 	/**
 	 * Create a subscriber for each connection
+	 *
 	 * @param resource $socket
+	 *
 	 * @return void
 	 */
 	private function handle_connect($socket) {
 		// We catch only the socket disconnection exception as there is a general try/catch already
 		try {
-			$subscriber = new subscriber($socket, [websocket_service::class, 'send']);
+			$subscriber                         = new subscriber($socket, [websocket_service::class, 'send']);
 			$this->subscribers[$subscriber->id] = $subscriber;
 			$subscriber->send(websocket_message::connected());
 		} catch (\socket_disconnected_exception $sde) {
@@ -343,6 +407,7 @@ class websocket_service extends service {
 
 	/**
 	 * Web socket client disconnected from the server or this service has requested a disconnect from the subscriber
+	 *
 	 * @param subscriber|resource|int|string $object_or_resource_or_id
 	 */
 	private function handle_disconnect($object_or_resource_or_id) {
@@ -388,8 +453,9 @@ class websocket_service extends service {
 
 	/**
 	 * When a message event occurs, send to all the subscribers
+	 *
 	 * @param resource $socket
-	 * @param mixed $data
+	 * @param mixed    $data
 	 */
 	private function handle_message($socket, $data) {
 		$subscriber = $this->get_subscriber_from_socket_id($socket);
@@ -440,34 +506,55 @@ class websocket_service extends service {
 				} else {
 					// Message does not have a service name
 					$this->warning("The message does not have a service name. All messages must have a service name to direct their query to.");
-					$subscriber->send(websocket_message::request_is_bad($message->id, 'INVALID', $message->topic));
+					$subscriber->send(websocket_message::request_is_bad($message->request_id(), 'INVALID', $message->topic));
 				}
 			} catch (socket_disconnected_exception $sde) {
 				$this->handle_disconnect($sde->id);
+			} catch (\subscriber_exception $se) {
+				// Leave subscriber exceptions to the caller which disconnects the subscriber
+				throw $se;
+			} catch (\Throwable $t) {
+				// A malformed message must not stop the service for the other clients
+				$this->warning("Unable to process message for subscriber " . $subscriber->id . ": " . $t->getMessage());
 			}
 	}
 
+	/**
+	 * Handle a client message by routing it to its intended service.
+	 *
+	 * @param subscriber        $subscriber The client subscriber instance associated with the incoming message.
+	 * @param websocket_message $message    The incoming WebSocket message containing details about the request.
+	 *
+	 * @return void
+	 */
 	private function handle_client_message(subscriber $subscriber, websocket_message $message) {
-		//find the service with that name
+		// find the service with that name
 		foreach ($this->subscribers as $service) {
-			//when we find the service send the request
+			// when we find the service send the request
 			if ($service->service_equals($message->service_name())) {
-				//notify we found the service
+				// notify we found the service
 				$this->debug("Routing message to service '" . $message->service_name() . "' for topic '" . $message->topic() . "'");
 
-				//attach the current subscriber permissions so the service can verify
+				// attach the current subscriber permissions so the service can verify
 				$message->permissions($subscriber->get_permissions());
 
-				//attach the domain name
+				// attach the domain name
 				$message->domain_name($subscriber->get_domain_name());
 
-				//attach the client id so we can track the request
+				// attach the domain uuid
+				$message->domain_uuid($subscriber->get_domain_uuid());
+
+				// attach the client id so we can track the request
 				$message->resource_id = $subscriber->id;
 
-				//send the modified web socket message to the service
-				$service->send((string) $message);
+				// attach the user uuid from the authenticated token (never trusted from the client)
+				// so a service can respond to only this user's connections
+				$message->user_uuid($subscriber->get_user_uuid());
 
-				//continue searching for service providers
+				// send the modified web socket message to the service
+				$service->send((string)$message);
+
+				// continue searching for service providers
 				continue;
 			}
 		}
@@ -476,6 +563,7 @@ class websocket_service extends service {
 	/**
 	 * Runs the web socket server binding to the ip and port set in default settings
 	 * The run method will stop if the SIG_TERM or SIG_HUP signal is processed in the parent
+	 *
 	 * @return int
 	 * @throws \RuntimeException
 	 * @throws socket_exception
@@ -505,15 +593,28 @@ class websocket_service extends service {
 			//
 			// Merge all sockets to a single array
 			//
-			$read = array_merge([$this->server_socket], $this->clients);
+			$this->update_connected_clients();
+			$read = [$this->server_socket];
+			foreach ($this->clients as $client) {
+				if (is_resource($client) && !feof($client)) {
+					$read[] = $client;
+				}
+			}
 			$write = $except = [];
 
 			//$this->debug("Waiting on event. Connected Clients: (".count($this->clients).")", LOG_DEBUG);
 			//
 			// Wait for activity on the sockets and timeout about 3 times per second
 			//
-			$result = stream_select($read, $write, $except, 0, 333333);
+			$result = @stream_select($read, $write, $except, 0, 333333);
 			if ($result === false) {
+				// Reload signals (for example SIGUSR1) can interrupt stream_select.
+				// Do not treat as a fatal socket error without checking the error message for "interrupted system call" and retrying a few times.
+				$last_error = error_get_last();
+				$error_message = strtolower((string)($last_error['message'] ?? ''));
+				if (str_contains($error_message, 'interrupted system call')) {
+					continue;
+				}
 				// Check for error status 3 times in a row
 				if (++$stream_select_tries > 3) {
 					throw new \RuntimeException("Error occured reading socket");
@@ -588,10 +689,10 @@ class websocket_service extends service {
 					// Get the error details
 					//
 					$subscriber_id = $se->getSubscriberId();
-					$message = $se->getMessage();
-					$code = $se->getCode();
-					$file = $se->getFile();
-					$line = $se->getLine();
+					$message       = $se->getMessage();
+					$code          = $se->getCode();
+					$file          = $se->getFile();
+					$line          = $se->getLine();
 
 					//
 					// Dump the details in the log
@@ -606,27 +707,35 @@ class websocket_service extends service {
 				}
 			}
 		}
+		return 0;
 	}
 
 	/**
 	 * Overrides the parent class to shutdown all sockets
+	 *
 	 * @override service
 	 */
 	public function __destruct() {
-		//disconnect all clients
+		// disconnect all clients
 		foreach ($this->clients as $socket) {
 			$this->disconnect_client($socket);
 		}
-		//finish destruct using the parent
+		// finish destruct using the parent
 		parent::__destruct();
 	}
 
+	/**
+	 * Retrieves an array of open sockets.
+	 *
+	 * @return array An array containing open socket connections.
+	 */
 	public function get_open_sockets(): array {
 		return $this->clients;
 	}
 
 	/**
 	 * Returns true if there are connected web socket clients.
+	 *
 	 * @return bool
 	 */
 	public function has_clients(): bool {
@@ -636,7 +745,9 @@ class websocket_service extends service {
 	/**
 	 * When a web socket message is received the $on_message_callback function is called.
 	 * Multiple on_message functions can be specified.
+	 *
 	 * @param callable $on_message_callback
+	 *
 	 * @throws InvalidArgumentException
 	 */
 	public function on_message(callable $on_message_callback) {
@@ -648,8 +759,10 @@ class websocket_service extends service {
 
 	/**
 	 * Calls all the on_message functions
+	 *
 	 * @param resource $resource
-	 * @param string $message
+	 * @param string   $message
+	 *
 	 * @return void
 	 * @access protected
 	 */
@@ -663,7 +776,9 @@ class websocket_service extends service {
 	/**
 	 * When a web socket handshake has completed, the $on_connect_callback function is called.
 	 * Multiple on_connect functions can be specified.
+	 *
 	 * @param callable $on_connect_callback
+	 *
 	 * @throws InvalidArgumentException
 	 */
 	public function on_connect(callable $on_connect_callback) {
@@ -675,7 +790,9 @@ class websocket_service extends service {
 
 	/**
 	 * Calls all the on_connect functions
+	 *
 	 * @param resource $resource
+	 *
 	 * @access protected
 	 */
 	protected function trigger_connect($resource) {
@@ -687,7 +804,9 @@ class websocket_service extends service {
 	/**
 	 * When a web socket has disconnected, the $on_disconnect_callback function is called.
 	 * Multiple functions can be specified with subsequent calls
+	 *
 	 * @param string|callable $on_disconnect_callback
+	 *
 	 * @throws InvalidArgumentException
 	 */
 	public function on_disconnect($on_disconnect_callback) {
@@ -699,7 +818,9 @@ class websocket_service extends service {
 
 	/**
 	 * Calls all the on_disconnect_callback functions
+	 *
 	 * @param resource $socket
+	 *
 	 * @access protected
 	 */
 	protected function trigger_disconnect($socket) {
@@ -710,6 +831,7 @@ class websocket_service extends service {
 
 	/**
 	 * Returns the socket used in the server connection
+	 *
 	 * @return resource
 	 */
 	public function get_socket() {
@@ -718,7 +840,9 @@ class websocket_service extends service {
 
 	/**
 	 * Remove a client socket on disconnect.
+	 *
 	 * @param resource $resource Resource for the socket connection
+	 *
 	 * @return bool Returns true on client disconnect and false when the client is not found in the tracking array
 	 * @access protected
 	 */
@@ -750,7 +874,7 @@ class websocket_service extends service {
 		foreach ($diff as $socket) {
 			// We must check before closing the socket that it is a resource or a fatal error will occur
 			if (is_resource($socket)) {
-				@fwrite($resource, "\x88\x00"); // 0x88 = close frame, no payload
+				@fwrite($socket, "\x88\x00"); // 0x88 = close frame, no payload
 				@fclose($socket);
 			}
 			// Trigger the disconnect so any hooks can clean up their lists
@@ -759,16 +883,30 @@ class websocket_service extends service {
 		return true;
 	}
 
+	// Maximum allowed handshake request header size in bytes
+	const MAX_HANDSHAKE_LENGTH = 8192;
+
+	// Seconds a client is given to send the handshake before it is disconnected
+	const HANDSHAKE_TIMEOUT_SECONDS = 5;
+
 	/**
 	 * Performs web socket handshake on new connection.
+	 *
+	 * @param resource $resource
 	 * @access protected
 	 */
 	protected function handshake($resource): void {
 		// ensure blocking to read full header
 		stream_set_blocking($resource, true);
+		// limit the time allowed to send the handshake so a client cannot block this loop forever
+		stream_set_timeout($resource, self::HANDSHAKE_TIMEOUT_SECONDS);
 		$request_header = '';
 		while (($line = fgets($resource)) !== false) {
 			$request_header .= $line;
+			// limit the header size so a client cannot exhaust memory with an endless request
+			if (strlen($request_header) > self::MAX_HANDSHAKE_LENGTH) {
+				throw new invalid_handshake_exception($resource, "WebSocket handshake header too large");
+			}
 			if (rtrim($line) === '') {
 				break;
 			}
@@ -776,31 +914,47 @@ class websocket_service extends service {
 		if (!preg_match("/Sec-WebSocket-Key: (.*)\r\n/i", $request_header, $matches)) {
 			throw new invalid_handshake_exception($resource, "Invalid WebSocket handshake");
 		}
-		$key = trim($matches[1]);
-		$accept_key = base64_encode(
-				sha1($key . "258EAFA5-E914-47DA-95CA-C5AB0DC85B11", true)
+		$key             = trim($matches[1]);
+		$accept_key      = base64_encode(
+			sha1($key . "258EAFA5-E914-47DA-95CA-C5AB0DC85B11", true)
 		);
 		$response_header = "HTTP/1.1 101 Switching Protocols\r\n"
-				. "Upgrade: websocket\r\n"
-				. "Connection: Upgrade\r\n"
-				. "Sec-WebSocket-Accept: {$accept_key}\r\n\r\n";
+			. "Upgrade: websocket\r\n"
+			. "Connection: Upgrade\r\n"
+			. "Sec-WebSocket-Accept: {$accept_key}\r\n\r\n";
 		fwrite($resource, $response_header);
 	}
 
 	/**
 	 * Read specific number of bytes from a websocket
+	 *
 	 * @param resource $socket
-	 * @param int $length
+	 * @param int      $length
+	 *
 	 * @return string
 	 */
 	private function read_bytes($socket, int $length): string {
+		if ($length <= 0 || !is_resource($socket)) {
+			return '';
+		}
 		$data = '';
-		while (strlen($data) < $length && is_resource($socket)) {
-			$chunk = fread($socket, $length - strlen($data));
-			if ($chunk === false || $chunk === '' || !is_resource($socket)) {
-				//$this->disconnect_client($socket);
+		$retries = 0;
+		$max_retries = 20;
+		while (strlen($data) < $length && is_resource($socket) && !feof($socket)) {
+			$remaining = $length - strlen($data);
+			$chunk = @fread($socket, min($remaining, 8192));
+			if ($chunk === false) {
 				return '';
 			}
+			if ($chunk === '') {
+				$retries++;
+				if ($retries >= $max_retries) {
+					return '';
+				}
+				usleep(5000);
+				continue;
+			}
+			$retries = 0;
 			$data .= $chunk;
 		}
 		return $data;
@@ -808,21 +962,29 @@ class websocket_service extends service {
 
 	/**
 	 * Reads a websocket data frame and converts it to a regular string
+	 *
 	 * @param resource $socket
+	 *
 	 * @return string
 	 */
+	// Maximum allowed payload size per frame (16 MB)
+	const MAX_FRAME_PAYLOAD = 16 * 1024 * 1024;
+
 	private function receive_frame($socket): string {
 		// Read first two header bytes
 		$hdr = $this->read_bytes($socket, 2);
 		// Ensure we have the correct number of bytes
 		if (strlen($hdr) !== 2) {
-			$this->warning('Header is empty!');
-			$this->debug('Header content: ' . bin2hex($hdr) . '(' . strlen($hdr) . ' bytes)');
-			$this->update_connected_clients();
+			if (!is_resource($socket) || feof($socket)) {
+				$this->disconnect_client($socket);
+			} else {
+				$this->warning('Header is empty!');
+				$this->update_connected_clients();
+			}
 			return '';
 		}
-		$bytes = unpack('Cfirst/Csecond', $hdr);
-		$fin = ($bytes['first'] >> 7) & 0x1;
+		$bytes  = unpack('Cfirst/Csecond', $hdr);
+		$fin    = ($bytes['first'] >> 7) & 0x1;
 		$opcode = $bytes['first'] & 0x0F;
 		$masked = ($bytes['second'] >> 7) & 0x1;
 		$length = $bytes['second'] & 0x7F;
@@ -840,18 +1002,60 @@ class websocket_service extends service {
 			if (strlen($ext) < 8)
 				return '';
 			// unpack 64-bit BE; PHP 7.0+: use J, else fallback
-			$arr = unpack('J', $ext);
+			$arr    = unpack('J', $ext);
 			$length = $arr[1];
 		}
 
-		// Read mask key if client→server frame
+		// Handle control frames before reading payload
+		switch ($opcode) {
+			case 0x8: // CLOSE frame
+				// Read and discard close payload (status code + reason)
+				if ($masked) $this->read_bytes($socket, 4); // mask key
+				if ($length > 0) $this->read_bytes($socket, min($length, 125));
+				// Send close response and disconnect
+				@fwrite($socket, "\x88\x00");
+				$this->disconnect_client($socket);
+				return '';
+			case 0x9: // PING frame
+				$maskKey = $masked ? $this->read_bytes($socket, 4) : '';
+				$ping_data = $length > 0 ? $this->read_bytes($socket, min($length, 125)) : '';
+				if ($masked && strlen($maskKey) === 4 && $ping_data !== '') {
+					$unmasked = '';
+					for ($i = 0; $i < strlen($ping_data); $i++) {
+						$unmasked .= $ping_data[$i] ^ $maskKey[$i % 4];
+					}
+					$ping_data = $unmasked;
+				}
+				// Respond with PONG
+				$pong_len = strlen($ping_data);
+				@fwrite($socket, chr(0x8A) . chr($pong_len) . $ping_data);
+				return '';
+			case 0xA: // PONG frame
+				// Consume and discard pong payload
+				if ($masked) $this->read_bytes($socket, 4);
+				if ($length > 0) $this->read_bytes($socket, min($length, 125));
+				return '';
+		}
+
+		// Sanity check: reject frames with absurdly large payloads
+		if ($length > self::MAX_FRAME_PAYLOAD) {
+			$this->error("Frame payload too large ({$length} bytes), disconnecting client");
+			@fwrite($socket, "\x88\x00");
+			$this->disconnect_client($socket);
+			return '';
+		}
+
+		// Read mask key if client->server frame
 		$maskKey = $masked ? $this->read_bytes($socket, 4) : '';
 
 		// Read payload data
-		$data = $this->read_bytes($socket, $length);
+		$data = $length > 0 ? $this->read_bytes($socket, $length) : '';
 
-		if (empty($data)) {
-			$this->warning("Received empty frame (ID# $socket)");
+		if ($data === '' && $length > 0) {
+			// Client likely disconnected mid-frame
+			if (!is_resource($socket) || feof($socket)) {
+				$this->disconnect_client($socket);
+			}
 			return '';
 		}
 
@@ -861,7 +1065,7 @@ class websocket_service extends service {
 			if (strlen($maskKey) < 4)
 				return '';
 			$unmasked = '';
-			for ($i = 0; $i < $length; $i++) {
+			for ($i = 0; $i < strlen($data); $i++) {
 				$unmasked .= $data[$i] ^ $maskKey[$i % 4];
 			}
 			$data = $unmasked;
@@ -874,8 +1078,10 @@ class websocket_service extends service {
 	/**
 	 * Send text frame to client. If the socket connection is not a valid resource, the send
 	 * method will fail silently and return false.
-	 * @param resource $resource The socket or resource id to communicate on.
-	 * @param string|null $payload The string to wrap in a web socket frame to send to the clients
+	 *
+	 * @param resource    $resource The socket or resource id to communicate on.
+	 * @param string|null $payload  The string to wrap in a web socket frame to send to the clients
+	 *
 	 * @return bool
 	 */
 	public static function send($resource, ?string $payload): bool {
@@ -889,7 +1095,7 @@ class websocket_service extends service {
 		}
 
 		$payload_length = strlen($payload);
-		$frame_header = "\x81"; // FIN = 1, text frame
+		$frame_header   = "\x81"; // FIN = 1, text frame
 		// Create frame header
 		if ($payload_length <= 125) {
 			$frame_header .= chr($payload_length);
@@ -904,7 +1110,7 @@ class websocket_service extends service {
 		// Attempt to write full frame
 		$written = @fwrite($resource, $frame);
 		if ($written === false) {
-			self::log("fwrite() failed for socket " . (int) $resource, LOG_ERR);
+			self::log("fwrite() failed for socket " . (int)$resource, LOG_ERR);
 			throw new socket_disconnected_exception($resource);
 		}
 
@@ -918,7 +1124,9 @@ class websocket_service extends service {
 
 	/**
 	 * Get the IP and port of the connected remote system.
+	 *
 	 * @param resource $resource The resource or stream of the connection
+	 *
 	 * @return array An associative array of remote_ip and remote_port
 	 */
 	public static function get_remote_info($resource): array {

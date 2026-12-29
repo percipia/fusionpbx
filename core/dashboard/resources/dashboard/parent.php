@@ -69,7 +69,7 @@
 
 <style>
 
-div.parent_widget {
+.parent_widget > .hud_box > .hud_content {
 	max-width: 100%;
 	margin: 0 auto;
 	display: grid;
@@ -100,6 +100,10 @@ div.child_widget div.hud_chart  {
 	padding: 7px;
 }
 
+div.child_widget .hud_expander  {
+	display: none;
+}
+
 /* dashboard settings */
 <?php
 foreach ($child_widgets as $row) {
@@ -120,9 +124,9 @@ foreach ($child_widgets as $row) {
 
 <?php
 
-//include the dashboards
+//include the widgets
 	echo "<div class='hud_box'>\n";
-	echo "	<div class='hud_content parent_widget'>\n";
+	echo "	<div class='hud_content'>\n";
 
 	$x = 0;
 	foreach ($child_widgets as $row) {
@@ -178,10 +182,21 @@ foreach ($child_widgets as $row) {
 		$child_widget_name = $widget_path_array[1];
 		$path_array = glob(dirname(__DIR__, 4).'/*/'.$application_name.'/resources/dashboard/'.$child_widget_name.'.php');
 
-		echo "<div class='child_widget ".$widget_details_state."' id='".$widget_id."' draggable='false'>\n";
-		if (file_exists($path_array[0])) {
+		//render the child widget to a buffer, widgets return without output when the user lacks permission
+		$widget_html = '';
+		if (!empty($path_array[0]) && file_exists($path_array[0])) {
+			ob_start();
 			include $path_array[0];
+			$widget_html = ob_get_clean();
 		}
+
+		//skip the container when nothing was rendered, prevents empty spots in the grid
+		if (trim((string) $widget_html) === '') {
+			continue;
+		}
+
+		echo "<div class='child_widget ".$widget_details_state."' id='".$widget_id."' draggable='false'>\n";
+		echo $widget_html;
 		echo "</div>\n";
 	}
 
@@ -189,7 +204,7 @@ foreach ($child_widgets as $row) {
 	//if (empty($widget_details_state) || $widget_details_state != "disabled") {
 	//	echo "	<div class='hud_details hud_box' id='hud_icon_details' style='padding: 20px; 10%; overflow: auto; ".(!empty($row['widget_detail_background_color']) ? "background: ".$row['widget_detail_background_color'].";" : null)."'>".str_replace("\r", '<br>', escape($widget_content_details))."</div>\n";
 	//}
-	//echo "	<span class='hud_expander' onclick=\"$('#hud_icon_details').slideToggle('fast');\"><span class='fas fa-ellipsis-h'></span></span>";
+	//echo "	<span class='hud_expander' onclick=\"ui_effects.slide_toggle('hud_icon_details', 200);\"><span class='fas fa-ellipsis-h'></span></span>";
 	echo "</div>\n";
 
 ?>

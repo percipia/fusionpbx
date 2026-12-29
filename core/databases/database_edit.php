@@ -78,6 +78,14 @@ if (count($_POST)>0 && empty($_POST["persistformvar"])) {
 		$database_uuid = $_POST["database_uuid"];
 	}
 
+	//validate the token
+		$token = new token;
+		if (!$token->validate($_SERVER['PHP_SELF'])) {
+			message::add($text['message-invalid_token'],'negative');
+			header('Location: databases.php');
+			exit;
+		}
+
 	//delete the database
 		if (permission_exists('database_delete')) {
 			if (!empty($_POST['action']) && $_POST['action'] == 'delete' && is_uuid($database_uuid)) {
@@ -90,14 +98,6 @@ if (count($_POST)>0 && empty($_POST["persistformvar"])) {
 					header('Location: databases.php');
 					exit;
 			}
-		}
-
-	//validate the token
-		$token = new token;
-		if (!$token->validate($_SERVER['PHP_SELF'])) {
-			message::add($text['message-invalid_token'],'negative');
-			header('Location: databases.php');
-			exit;
 		}
 
 	//check for all required data
@@ -137,7 +137,7 @@ if (count($_POST)>0 && empty($_POST["persistformvar"])) {
 			$array['databases'][0]['database_path'] = $database_path;
 			$array['databases'][0]['database_description'] = $database_description;
 
-		if ($action == "add") {
+		if ($action == "add" && permission_exists('database_add')) {
 			//add new uuid
 				$array['databases'][0]['database_uuid'] = uuid();
 
@@ -153,7 +153,7 @@ if (count($_POST)>0 && empty($_POST["persistformvar"])) {
 				exit;
 		}
 
-		if ($action == "update") {
+		if ($action == "update" && permission_exists('database_edit')) {
 			//add uuid to update
 				$array['databases'][0]['database_uuid'] = $database_uuid;
 
@@ -175,7 +175,7 @@ if (count($_POST)>0 && empty($_POST["persistformvar"])) {
 
 //pre-populate the form
 	if (count($_GET)>0 && empty($_POST["persistformvar"])) {
-		$database_uuid = $_GET["id"];
+		$database_uuid = is_string($_GET["id"] ?? null) ? $_GET["id"] : '';
 		$sql = "select * from v_databases ";
 		$sql .= "where database_uuid = :database_uuid ";
 		$parameters['database_uuid'] = $database_uuid;
@@ -367,7 +367,7 @@ if (count($_POST)>0 && empty($_POST["persistformvar"])) {
 	echo "	".$text['label-password']."\n";
 	echo "</td>\n";
 	echo "<td class='vtable' align='left'>\n";
-	echo "	<input class='formfld' type='text' name='database_password' maxlength='255' value=\"".escape($database_password)."\">\n";
+	echo "	<input class='formfld password' type='password' id='database_password' name='database_password' onmouseover=\"this.type='text';\" onfocus=\"this.type='text';\" onmouseout=\"if (!$(this).is(':focus')) { this.type='password'; }\" onblur=\"this.type='password';\" maxlength='255' value=\"".escape($database_password)."\">\n";
 	echo "<br />\n";
 	echo $text['description-password']."\n";
 	echo "</td>\n";

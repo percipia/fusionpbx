@@ -45,12 +45,40 @@
 //set the defaults
 	$queue_name = '';
 	$queue_extension = '';
+	$queue_limit = '';
 	$queue_time_base_score_sec = '';
 	$queue_cid_prefix = '';
 	$queue_announce_frequency = '';
 	$queue_cc_exit_keys = '';
 	$queue_description = '';
 	$queue_timeout_action = '';
+
+// Set variables from GET parameters
+	$page = is_numeric($_GET['page'] ?? '') ? $_GET['page'] : 0;
+	$order_by = preg_replace('#[^a-zA-Z0-9_\-]#', '', $_GET['order_by'] ?? '');
+	$order = ($_GET['order'] ?? '') === 'desc' ? 'desc' : 'asc';
+	$sort = $order_by == 'queue_extension' ? 'natural' : null;
+	$search = $_GET['search'] ?? '';
+	$show = $_GET['show'] ?? '';
+
+// Build the query string
+	$param = [];
+	if (!empty($page)) {
+		$param['page'] = $page;
+	}
+	if (!empty($_GET['order_by'])) {
+		$param['order_by'] = $order_by;
+	}
+	if (!empty($_GET['order'])) {
+		$param['order'] = $order;
+	}
+	if (!empty($search)) {
+		$param['search'] = $search;
+	}
+	if (!empty($show) && $show == 'all' && permission_exists('call_center_all')) {
+		$param['show'] = $show;
+	}
+	$query_string = http_build_query($param);
 
 //action add or update
 	if (!empty($_REQUEST["id"]) && is_uuid($_REQUEST["id"])) {
@@ -61,9 +89,40 @@
 		$action = "add";
 	}
 
+//check the permission for the action being taken
+	if (($action == 'add' && !permission_exists('call_center_queue_add')) || ($action == 'update' && !permission_exists('call_center_queue_edit'))) {
+		echo "access denied";
+		exit;
+	}
+
 //get the domain details
 	$domain_uuid = $_SESSION['domain_uuid'];
 	$domain_name = $_SESSION['domain_name'];
+
+//verify the queue belongs to the current domain, records are always saved to the current domain
+	if ($action == 'update') {
+		$checked_uuids = [];
+		if (is_uuid($_REQUEST["id"] ?? '')) {
+			$checked_uuids[] = $_REQUEST["id"];
+		}
+		if (is_uuid($_POST["call_center_queue_uuid"] ?? '')) {
+			$checked_uuids[] = $_POST["call_center_queue_uuid"];
+		}
+		foreach ($checked_uuids as $checked_uuid) {
+			$sql = "select call_center_queue_uuid from v_call_center_queues ";
+			$sql .= "where domain_uuid = :domain_uuid ";
+			$sql .= "and call_center_queue_uuid = :call_center_queue_uuid ";
+			$parameters['domain_uuid'] = $domain_uuid;
+			$parameters['call_center_queue_uuid'] = $checked_uuid;
+			$row = $database->select($sql, $parameters, 'row');
+			if (empty($row)) {
+				echo "access denied";
+				exit;
+			}
+			unset($sql, $parameters, $row);
+		}
+		unset($checked_uuids);
+	}
 
 //initialize the destination object
 	$destination = new destinations;
@@ -92,7 +151,7 @@
 
 		if ($total_call_center_queues >= $settings->get('limit','call_center_queues', 0)) {
 			message::add($text['message-maximum_queues'].' '.$settings->get('limit','call_center_queues', ''), 'negative');
-			header('Location: call_center_queues.php');
+			header('Location: call_center_queues.php'.($query_string ? '?'.$query_string : ''));
 			return;
 		}
 	}
@@ -132,6 +191,7 @@
 			$queue_cc_exit_keys = $_POST["queue_cc_exit_keys"] ?? null;
 			$queue_email_address = $_POST["queue_email_address"] ?? null;
 			$queue_description = $_POST["queue_description"];
+			$call_center_tier_delete = $_POST["call_center_tier_delete"] ?? null;
 
 		//set the context for users that do not have the permission
 			if (permission_exists('call_center_queue_context')) {
@@ -147,16 +207,34 @@
 			$queue_dialect = $language_array[1] ?? '';
 			$queue_voice = $language_array[2] ?? '';
 
+		//the queue extension is numeric, it is used in the dialplan expression and in event socket commands
+			if (!is_string($queue_extension)) {
+				$queue_extension = '';
+			}
+			elseif ($queue_extension !== '' && preg_match('#^[0-9]+$#', $queue_extension) !== 1) {
+				$queue_extension = preg_replace('#[^0-9]#', '', $queue_extension);
+			}
+
 		//remove invalid characters
 			$queue_cid_prefix = str_replace(":", "-", $queue_cid_prefix);
 			$queue_cid_prefix = str_replace("\"", "", $queue_cid_prefix);
 			$queue_cid_prefix = str_replace("@", "", $queue_cid_prefix);
 			$queue_cid_prefix = str_replace("\\", "", $queue_cid_prefix);
 			$queue_cid_prefix = str_replace("/", "", $queue_cid_prefix);
+			//sanitize the caller id prefix
+			$queue_cid_prefix = str_replace(array('$', '{', '}'), '', (string) $queue_cid_prefix);
 	}
 
 //delete the tier (agent from the queue)
-	if (!empty($_REQUEST["a"]) && $_REQUEST["a"] == "delete" && is_uuid($_REQUEST["id"]) && permission_exists("call_center_tier_delete")) {
+	if (!empty($_REQUEST["a"]) && $_REQUEST["a"] == "delete" && is_uuid($_REQUEST["id"]) && is_uuid($_REQUEST["call_center_tier_uuid"] ?? '') && permission_exists("call_center_tier_delete")) {
+		//validate the token
+			$token = new token;
+			if (!$token->validate($_SERVER['PHP_SELF'])) {
+				message::add($text['message-invalid_token'],'negative');
+				header('Location: call_center_queues.php'.($query_string ? '?'.$query_string : ''));
+				exit;
+			}
+
 		//set the variables
 			$call_center_queue_uuid = $_REQUEST["id"];
 			$call_center_tier_uuid = $_REQUEST["call_center_tier_uuid"];
@@ -219,7 +297,9 @@
 			//override domain_uuid and queue_context values
 			if ($action == 'update' && is_uuid($call_center_queue_uuid)) {
 				$sql = "select * from v_call_center_queues ";
-				$sql .= "where call_center_queue_uuid = :call_center_queue_uuid ";
+				$sql .= "where domain_uuid = :domain_uuid ";
+				$sql .= "and call_center_queue_uuid = :call_center_queue_uuid ";
+				$parameters['domain_uuid'] = $domain_uuid;
 				$parameters['call_center_queue_uuid'] = $call_center_queue_uuid;
 				$row = $database->select($sql, $parameters, 'row');
 				if (!empty($row)) {
@@ -237,7 +317,7 @@
 			$token = new token;
 			if (!$token->validate($_SERVER['PHP_SELF'])) {
 				message::add($text['message-invalid_token'],'negative');
-				header('Location: call_center_queues.php');
+				header('Location: call_center_queues.php'.($query_string ? '?'.$query_string : ''));
 				exit;
 			}
 
@@ -282,16 +362,79 @@
 				$_POST["call_center_queue_uuid"] = $call_center_queue_uuid;
 			}
 
-		//add the dialplan_uuid
-			if (empty($_POST["dialplan_uuid"])) {
+		//add or validate the dialplan_uuid, it is written into the dialplan and used as its key
+			if (empty($_POST["dialplan_uuid"]) || !is_uuid($_POST["dialplan_uuid"])) {
 				$dialplan_uuid = uuid();
 				$_POST["dialplan_uuid"] = $dialplan_uuid;
 			}
+			else {
+				//set the dialplan uuid
+				$dialplan_uuid = $_POST["dialplan_uuid"];
 
-		//update the call centier tiers array
-			$x = 0;
-			if (!empty($_POST["call_center_tiers"])) {
+				//the dialplan must belong to the current domain
+				$sql = "select dialplan_uuid from v_dialplans ";
+				$sql .= "where domain_uuid = :domain_uuid ";
+				$sql .= "and dialplan_uuid = :dialplan_uuid ";
+				$parameters['domain_uuid'] = $domain_uuid;
+				$parameters['dialplan_uuid'] = $dialplan_uuid;
+				$dialplan_row = $database->select($sql, $parameters, 'row');
+				if (empty($dialplan_row)) {
+					//check whether the dialplan exists in another domain before generating a new uuid
+					$sql = "select dialplan_uuid from v_dialplans ";
+					$sql .= "where dialplan_uuid = :dialplan_uuid ";
+					$parameters = [];
+					$parameters['dialplan_uuid'] = $dialplan_uuid;
+					if (!empty($database->select($sql, $parameters, 'row'))) {
+						echo "access denied";
+						exit;
+					}
+				}
+				unset($sql, $parameters, $dialplan_row);
+			}
+
+		//validate the tier rows before they are saved, the caller controls these array keys
+			if (!empty($_POST["call_center_tiers"]) && is_array($_POST["call_center_tiers"])) {
 				foreach ($_POST["call_center_tiers"] as $row) {
+					if (!is_array($row)) {
+						unset($_POST["call_center_tiers"]);
+						break;
+					}
+					//the tier uuid must be a valid uuid, and belong to the current domain when provided
+					$tier_uuid = $row['call_center_tier_uuid'] ?? '';
+					if ($tier_uuid !== '' && !is_uuid($tier_uuid)) {
+						unset($_POST["call_center_tiers"]);
+						break;
+					}
+					//the queue uuid must match the queue being edited
+					$tier_queue_uuid = $row['queue_uuid'] ?? '';
+					if ($tier_queue_uuid !== '' && !is_uuid($tier_queue_uuid)) {
+						unset($_POST["call_center_tiers"]);
+						break;
+					}
+				}
+			}
+			$x = 0;
+			if (!empty($_POST["call_center_tiers"]) && is_array($_POST["call_center_tiers"])) {
+				foreach ($_POST["call_center_tiers"] as $row) {
+					//verify any existing tier belongs to the current domain
+						if (!empty($row['call_center_tier_uuid']) && is_uuid($row['call_center_tier_uuid'])) {
+							$sql = "select call_center_tier_uuid from v_call_center_tiers ";
+							$sql .= "where domain_uuid != :domain_uuid ";
+							$sql .= "and call_center_tier_uuid = :call_center_tier_uuid ";
+							$parameters['domain_uuid'] = $domain_uuid;
+							$parameters['call_center_tier_uuid'] = $row['call_center_tier_uuid'];
+							$tier_row = $database->select($sql, $parameters, 'row');
+							if (!empty($tier_row)) {
+								echo "access denied";
+								exit;
+							}
+							unset($sql, $parameters, $tier_row);
+						}
+					//the tier must belong to the queue being edited
+						if (!empty($row['queue_uuid']) && $row['queue_uuid'] != ($_POST["call_center_queue_uuid"] ?? '')) {
+							$x++;
+							continue;
+						}
 					//add the domain_uuid
 						if (empty($row["domain_uuid"])) {
 							$_POST["call_center_tiers"][$x]["domain_uuid"] = $domain_uuid;
@@ -489,6 +632,12 @@
 			$p->delete("dialplan_add", "temp");
 			$p->delete("dialplan_edit", "temp");
 
+		//remove checked options
+			if ($action == 'update' && permission_exists('call_center_tier_delete') && !empty($call_center_tier_delete)) {
+				$obj = new call_center;
+				$obj->delete_tiers($call_center_tier_delete);
+			}
+
 		//debug info
 			//echo "<pre>". print_r($message, true) ."</pre>"; exit;
 
@@ -516,7 +665,10 @@
 
 		//synchronize the configuration
 			save_call_center_xml();
-			remove_config_from_cache('configuration:callcenter.conf');
+
+		//clear the cache
+			$cache->delete(gethostname() . ':' . 'configuration:callcenter.conf');
+			$cache->delete('configuration:callcenter.conf');
 
 		//add agent/tier to queue
 			$agent_name = $_POST["agent_name"] ?? null;
@@ -526,6 +678,7 @@
 			if (!empty($agent_name)) {
 				//setup the event socket connection
 					$esl = event_socket::create();
+
 				//add the agent using event socket
 					if ($esl->is_connected()) {
 						/* syntax:
@@ -541,13 +694,13 @@
 						}
 						usleep(200);
 						//agent set level
-						if (is_numeric($queue_extension) && is_numeric($tier_level)) {
+						if (is_numeric($queue_extension) && is_uuid($call_center_agent_uuid) && is_numeric($tier_level)) {
 							$cmd = "callcenter_config tier set level ".$queue_extension."@".$domain_name." ".$call_center_agent_uuid." ".$tier_level;
 							$response = event_socket::api($cmd);
 						}
 						usleep(200);
 						//agent set position
-						if (is_numeric($queue_extension) && is_numeric($tier_position)) {
+						if (is_numeric($queue_extension) && is_uuid($call_center_agent_uuid) && is_numeric($tier_position)) {
 							$cmd = "callcenter_config tier set position ".$queue_extension."@".$domain_name." ".$tier_position;
 							$response = event_socket::api($cmd);
 						}
@@ -555,20 +708,13 @@
 					}
 			}
 
-		//syncrhonize configuration
-			save_call_center_xml();
-
-		//clear the cache
-			$cache = new cache;
-			$cache->delete('configuration:callcenter.conf');
-
 		//redirect the user
 			if (is_uuid($call_center_queue_uuid)) {
-				header("Location: call_center_queue_edit.php?id=".urlencode($call_center_queue_uuid));
+				header("Location: call_center_queue_edit.php?id=".urlencode($call_center_queue_uuid).($query_string ? '&'.$query_string : ''));
 			}
 			return;
 
-	} //(count($_POST)>0 && empty($_POST["persistformvar"]))
+	} //(count($_POST) > 0 && empty($_POST["persistformvar"]))
 
 //pre-populate the form
 	if (!empty($_GET) && is_uuid($_GET["id"]) && empty($_POST["persistformvar"])) {
@@ -730,6 +876,9 @@
 	$object = new token;
 	$token = $object->create($_SERVER['PHP_SELF']);
 
+//create a token for the command script (it validates against its own path)
+	$token_cmd = $object->create(dirname($_SERVER['PHP_SELF']) . '/cmd.php');
+
 //show the header
 	if ($action == "add") {
 		$document['title'] = $text['title-call_center_queue_add'];
@@ -784,12 +933,19 @@
 		echo "		tb.name=obj.name;\n";
 		echo "		tb.className='formfld';\n";
 		echo "		tb.setAttribute('id', instance_id);\n";
-		echo "		tb.setAttribute('style', 'width: ' + obj.offsetWidth + 'px;');\n";
 		if (!empty($on_change)) {
 			echo "	tb.setAttribute('onchange', \"".$on_change."\");\n";
 			echo "	tb.setAttribute('onkeyup', \"".$on_change."\");\n";
 		}
-		echo "		tb.value=obj.options[obj.selectedIndex].value;\n";
+		echo "		const searchable_select = document.getElementById(instance_id + '_search');\n";
+		echo "		if (searchable_select) {\n";
+		echo "			tb.setAttribute('style', 'width: ' + searchable_select.offsetWidth + 'px;');\n";
+		echo "			searchable_select.style.display = 'none';\n";
+		echo "			tb.value=obj.value;\n";
+		echo "		} else {\n";
+		echo "			tb.setAttribute('style', 'width: ' + obj.offsetWidth + 'px;');\n";
+		echo "			tb.value=obj.options[obj.selectedIndex].value;\n";
+		echo "		}\n";
 		echo "		document.getElementById('btn_select_to_input_' + instance_id).style.display = 'none';\n";
 		echo "		tbb=document.createElement('INPUT');\n";
 		echo "		tbb.setAttribute('class', 'btn');\n";
@@ -808,6 +964,8 @@
 		echo "		obj[0].parentNode.removeChild(obj[1]);\n";
 		echo "		obj[0].parentNode.removeChild(obj[2]);\n";
 		echo "		document.getElementById('btn_select_to_input_' + instance_id).style.display = 'inline';\n";
+		echo "		const searchable_select = document.getElementById(instance_id + '_search');\n";
+		echo "		if (searchable_select) { searchable_select.style.display = 'inline-block'; }\n";
 		if (!empty($on_change)) {
 			echo "	".$on_change.";\n";
 		}
@@ -827,7 +985,7 @@
 	}
 	echo 	"</div>\n";
 	echo "	<div class='actions'>\n";
-	echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$settings->get('theme','button_icon_back', ''),'id'=>'btn_back','style'=>'margin-right: 15px;','link'=>'call_center_queues.php']);
+	echo button::create(['type'=>'button','label'=>$text['button-back'],'icon'=>$settings->get('theme','button_icon_back', ''),'id'=>'btn_back','style'=>'margin-right: 15px;','link'=>'call_center_queues.php'.($query_string ? '?'.$query_string : '')]);
 
 	if ($action == "update") {
 		if (permission_exists('call_center_wallboard')) {
@@ -835,7 +993,7 @@
 		}
 		//echo button::create(['type'=>'button','label'=>$text['button-stop'],'icon'=>$settings->get('theme', 'button_icon_stop'),'link'=>'cmd.php?cmd=unload&id='.urlencode($call_center_queue_uuid)]);
 		//echo button::create(['type'=>'button','label'=>$text['button-start'],'icon'=>$settings->get('theme', 'button_icon_start'),'link'=>'cmd.php?cmd=load&id='.urlencode($call_center_queue_uuid)]);
-		echo button::create(['type'=>'button','label'=>$text['button-reload'],'icon'=>$settings->get('theme','button_icon_reload', ''),'link'=>'cmd.php?cmd=reload&id='.urlencode($call_center_queue_uuid)]);
+		echo button::create(['type'=>'button','label'=>$text['button-reload'],'icon'=>$settings->get('theme','button_icon_reload', ''),'link'=>'cmd.php?cmd=reload&id='.urlencode($call_center_queue_uuid).'&'.$token_cmd['name'].'='.$token_cmd['hash']]);
 		echo button::create(['type'=>'button','label'=>$text['button-view'],'icon'=>$settings->get('theme','button_icon_view', ''),'style'=>'margin-right: 15px;','link'=>PROJECT_PATH.'/app/call_center_active/call_center_active.php?queue_name='.urlencode($call_center_queue_uuid)]);
 	}
 	echo button::create(['type'=>'submit','label'=>$text['button-save'],'icon'=>$settings->get('theme','button_icon_save', ''),'id'=>'btn_save']);
@@ -878,7 +1036,7 @@
 	echo "</tr>\n";
 	echo "<tr>\n";
 	echo "<td class='vtable' align='left'>\n";
-	echo "<select name='".$instance_id."' id='".$instance_id."' class='formfld' ".(permission_exists('recording_play') || permission_exists('recording_download') ? "onchange=\"recording_reset('".$instance_id."'); set_playable('".$instance_id."', this.value, this.options[this.selectedIndex].parentNode.getAttribute('data-type'));\"" : null).">\n";
+	echo "<select name='".$instance_id."' id='".$instance_id."' class='formfld searchable_select' ".(permission_exists('recording_play') || permission_exists('recording_download') ? "onchange=\"recording_reset('".$instance_id."'); set_playable('".$instance_id."', this.value, this.options[this.selectedIndex].parentNode.getAttribute('data-type'));\"" : null).">\n";
 	echo "	<option value=''></option>\n";
 	$found = $playable = false;
 	if (!empty($audio_files[0]) && is_array($audio_files[0]) && @sizeof($audio_files[0]) != 0) {
@@ -1044,7 +1202,12 @@
 		echo "				<td class='vtable'>".$text['label-agent_name']."</td>\n";
 		echo "				<td class='vtable' style='text-align: center;'>".$text['label-tier_level']."</td>\n";
 		echo "				<td class='vtable' style='text-align: center;'>".$text['label-tier_position']."</td>\n";
-		echo "				<td></td>\n";
+		if (permission_exists('call_center_tier_delete')) {
+			echo "					<td class='vtable edit_delete_checkbox_all' onmouseover=\"swap_display('delete_label_options', 'delete_toggle_options');\" onmouseout=\"swap_display('delete_label_options', 'delete_toggle_options');\">\n";
+			echo "						<span id='delete_label_options'>".$text['label-delete']."</span>\n";
+			echo "						<span id='delete_toggle_options'><input type='checkbox' id='checkbox_all_options' name='checkbox_all' onclick=\"edit_all_toggle('options');\"></span>\n";
+			echo "					</td>\n";
+		}
 		echo "			</tr>\n";
 		$x = 0;
 		if (is_array($tiers)) {
@@ -1087,11 +1250,17 @@
 				}
 				echo "				</select>\n";
 				echo "		</td>\n";
-				echo "		<td class=''>";
 				if (permission_exists('call_center_tier_delete')) {
-					echo "			<a href=\"call_center_queue_edit.php?id=".escape($call_center_queue_uuid)."&call_center_tier_uuid=".escape($field['call_center_tier_uuid'])."&a=delete\" alt=\"".$text['button-delete']."\" onclick=\"return confirm('".$text['confirm-delete']."');\">$v_link_label_delete</a>";
+					if (!empty($field['call_center_agent_uuid']) && is_uuid($field['call_center_agent_uuid'])) {
+						echo "<td class='vtable' style='text-align: center; padding-bottom: 3px;'>";
+						echo "	<input type='checkbox' name='call_center_tier_delete[".$x."][checked]' value='true' class='chk_delete checkbox_options' onclick=\"edit_delete_action('options');\">\n";
+						echo "	<input type='hidden' name='call_center_tier_delete[".$x."][uuid]' value='".escape($field['call_center_tier_uuid'])."' />\n";
 					}
-				echo "		</td>\n";
+					else {
+						echo "<td>";
+					}
+					echo "</td>\n";
+				}
 				echo "	</tr>\n";
 				$assigned_agents[] = $field['agent_name'];
 				$x++;
@@ -1240,8 +1409,8 @@
 		echo "	<span class='switch'>\n";
 	}
 	echo "		<select class='formfld' id='queue_tier_rules_apply' name='queue_tier_rules_apply'>\n";
-	echo "			<option value='true' ".($queue_tier_rules_apply === true ? "selected='selected'" : null).">".$text['option-true']."</option>\n";
-	echo "			<option value='false' ".($queue_tier_rules_apply === false ? "selected='selected'" : null).">".$text['option-false']."</option>\n";
+	echo "			<option value='true' ".(filter_var($queue_tier_rules_apply ?? null, FILTER_VALIDATE_BOOLEAN) === true ? "selected='selected'" : null).">".$text['option-true']."</option>\n";
+	echo "			<option value='false' ".(filter_var($queue_tier_rules_apply ?? null, FILTER_VALIDATE_BOOLEAN) === false ? "selected='selected'" : null).">".$text['option-false']."</option>\n";
 	echo "		</select>\n";
 	if ($input_toggle_style_switch) {
 		echo "		<span class='slider'></span>\n";
@@ -1272,8 +1441,8 @@
 		echo "	<span class='switch'>\n";
 	}
 	echo "		<select class='formfld' id='queue_tier_rule_wait_multiply_level' name='queue_tier_rule_wait_multiply_level'>\n";
-	echo "			<option value='true' ".($queue_tier_rule_wait_multiply_level === true ? "selected='selected'" : null).">".$text['option-true']."</option>\n";
-	echo "			<option value='false' ".($queue_tier_rule_wait_multiply_level === false ? "selected='selected'" : null).">".$text['option-false']."</option>\n";
+	echo "			<option value='true' ".(filter_var($queue_tier_rule_wait_multiply_level ?? null, FILTER_VALIDATE_BOOLEAN) === true ? "selected='selected'" : null).">".$text['option-true']."</option>\n";
+	echo "			<option value='false' ".(filter_var($queue_tier_rule_wait_multiply_level ?? null, FILTER_VALIDATE_BOOLEAN) === false ? "selected='selected'" : null).">".$text['option-false']."</option>\n";
 	echo "		</select>\n";
 	if ($input_toggle_style_switch) {
 		echo "		<span class='slider'></span>\n";
@@ -1293,8 +1462,8 @@
 		echo "	<span class='switch'>\n";
 	}
 	echo "		<select class='formfld' id='queue_tier_rule_no_agent_no_wait' name='queue_tier_rule_no_agent_no_wait'>\n";
-	echo "			<option value='true' ".($queue_tier_rule_no_agent_no_wait === true ? "selected='selected'" : null).">".$text['option-true']."</option>\n";
-	echo "			<option value='false' ".($queue_tier_rule_no_agent_no_wait === false ? "selected='selected'" : null).">".$text['option-false']."</option>\n";
+	echo "			<option value='true' ".(filter_var($queue_tier_rule_no_agent_no_wait ?? null, FILTER_VALIDATE_BOOLEAN) === true ? "selected='selected'" : null).">".$text['option-true']."</option>\n";
+	echo "			<option value='false' ".(filter_var($queue_tier_rule_no_agent_no_wait ?? null, FILTER_VALIDATE_BOOLEAN) === false ? "selected='selected'" : null).">".$text['option-false']."</option>\n";
 	echo "		</select>\n";
 	if ($input_toggle_style_switch) {
 		echo "		<span class='slider'></span>\n";
@@ -1325,8 +1494,8 @@
 		echo "	<span class='switch'>\n";
 	}
 	echo "		<select class='formfld' id='queue_abandoned_resume_allowed' name='queue_abandoned_resume_allowed'>\n";
-	echo "			<option value='true' ".($queue_abandoned_resume_allowed === true ? "selected='selected'" : null).">".$text['option-true']."</option>\n";
-	echo "			<option value='false' ".($queue_abandoned_resume_allowed === false ? "selected='selected'" : null).">".$text['option-false']."</option>\n";
+	echo "			<option value='true' ".(filter_var($queue_abandoned_resume_allowed ?? null, FILTER_VALIDATE_BOOLEAN) === true ? "selected='selected'" : null).">".$text['option-true']."</option>\n";
+	echo "			<option value='false' ".(filter_var($queue_abandoned_resume_allowed ?? null, FILTER_VALIDATE_BOOLEAN) === false ? "selected='selected'" : null).">".$text['option-false']."</option>\n";
 	echo "		</select>\n";
 	if ($input_toggle_style_switch) {
 		echo "		<span class='slider'></span>\n";
@@ -1402,7 +1571,7 @@
 		echo "</tr>\n";
 		echo "<tr>\n";
 		echo "<td class='vtable' align='left'>\n";
-		echo "<select name='".$instance_id."' id='".$instance_id."' class='formfld' ".(permission_exists('recording_play') || permission_exists('recording_download') ? "onchange=\"recording_reset('".$instance_id."'); set_playable('".$instance_id."', this.value, this.options[this.selectedIndex].parentNode.getAttribute('data-type'));\"" : null).">\n";
+		echo "<select name='".$instance_id."' id='".$instance_id."' class='formfld searchable_select' ".(permission_exists('recording_play') || permission_exists('recording_download') ? "onchange=\"recording_reset('".$instance_id."'); set_playable('".$instance_id."', this.value, this.options[this.selectedIndex].parentNode.getAttribute('data-type'));\"" : null).">\n";
 		echo "	<option value=''></option>\n";
 		$found = $playable = false;
 		if (!empty($audio_files[1]) && is_array($audio_files[1]) && @sizeof($audio_files[1]) != 0) {

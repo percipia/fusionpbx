@@ -2,15 +2,11 @@
 
 //includes files
 	require_once dirname(__DIR__, 4) . "/resources/require.php";
-
-//check permisions
 	require_once "resources/check_auth.php";
-	if (permission_exists('xml_cdr_view')) {
-		//access granted
-	}
-	else {
-		echo "access denied";
-		exit;
+
+//check permissions
+	if (!permission_exists('system_view_info')) {
+		return;
 	}
 
 //convert to a key
@@ -296,7 +292,7 @@
 	echo "<div class='hud_box'>\n";
 	if ($show_stat) {
 
-		echo "<div class='hud_content' ".($widget_details_state == "disabled" ?: "onclick=\"$('#hud_system_counts_details').slideToggle('fast');\"").">\n";
+		echo "<div class='hud_content' ".($widget_details_state == "disabled" ?: "onclick=\"ui_effects.slide_toggle('hud_system_counts_details', 200);\"").">\n";
 		echo "	<span class='hud_title'><a onclick=\"document.location.href='".PROJECT_PATH."/app/system/system.php'\">".escape($widget_label)."</a></span>\n";
 
 		if (!isset($widget_chart_type) || $widget_chart_type == "doughnut") {
@@ -305,7 +301,7 @@
 			<div class='hud_chart' style='width: 250px;'><canvas id='system_counts_chart'></canvas></div>
 
 			<script>
-				const system_counts_chart = new Chart(
+				window.system_counts_chart = new Chart(
 					document.getElementById('system_counts_chart').getContext('2d'),
 					{
 						type: 'doughnut',
@@ -314,11 +310,11 @@
 							datasets: [{
 								data: ['<?php echo $domain_active; ?>', '<?php echo $domain_inactive; ?>'],
 								backgroundColor: [
-									'<?php echo ($settings->get('theme', 'dashboard_system_counts_chart_main_color') ?? '#2a9df4'); ?>',
-									'<?php echo ($settings->get('theme', 'dashboard_system_counts_chart_sub_color') ?? '#d4d4d4'); ?>'
+									<?php echo json_encode((string) ($settings->get('theme', 'dashboard_system_counts_chart_main_color') ?? '#2a9df4'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>,
+									<?php echo json_encode((string) ($settings->get('theme', 'dashboard_system_counts_chart_sub_color') ?? '#d4d4d4'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>
 								],
-								borderColor: '<?php echo $settings->get('theme', 'dashboard_chart_border_color'); ?>',
-								borderWidth: '<?php echo $settings->get('theme', 'dashboard_chart_border_width'); ?>',
+								borderColor: <?php echo json_encode((string) $settings->get('theme', 'dashboard_chart_border_color'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>,
+								borderWidth: <?php echo json_encode((string) $settings->get('theme', 'dashboard_chart_border_width'), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>,
 							}]
 						},
 						options: {
@@ -332,7 +328,7 @@
 									labels: {
 										usePointStyle: true,
 										pointStyle: 'rect',
-										color: '<?php echo $widget_label_text_color; ?>'
+										color: <?php echo json_encode((string) ($widget_label_text_color), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>
 									}
 								}
 							}
@@ -344,13 +340,16 @@
 								ctx.font = chart_text_size + ' ' + chart_text_font;
 								ctx.textBaseline = 'middle';
 								ctx.textAlign = 'center';
-								ctx.fillStyle = '<?php echo $widget_number_text_color; ?>';
+								ctx.fillStyle = <?php echo json_encode((string) ($widget_number_text_color), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>;
 								ctx.fillText(options.text, width / 2, top + (height / 2));
 								ctx.save();
 							}
 						}]
 					}
 				);
+				if (window.system_counts_chart.tooltip) {
+					window.system_counts_chart.tooltip._chart = window.system_counts_chart;
+				}
 			</script>
 			<?php
 		}
@@ -500,7 +499,7 @@
 		echo "</div>";
 		//$n++;
 
-		echo "<span class='hud_expander' onclick=\"$('#hud_system_counts_details').slideToggle('fast');\"><span class='fas fa-ellipsis-h'></span></span>\n";
+		echo "<span class='hud_expander' onclick=\"ui_effects.slide_toggle('hud_system_counts_details', 200);\"><span class='fas fa-ellipsis-h'></span></span>\n";
 	}
 	echo "</div>\n";
 ?>

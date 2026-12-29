@@ -34,6 +34,9 @@
 		exit;
 	}
 
+//set the domain_uuid from the session
+	$domain_uuid = $_SESSION['domain_uuid'];
+
 //add multi-lingual support
 	$language = new text;
 	$text = $language->get();
@@ -51,7 +54,8 @@
 	if (count($_POST)>0) {
 		$pin_number = $_POST["pin_number"];
 		$accountcode = $_POST["accountcode"];
-		$enabled = $_POST["enabled"];
+		//the enabled field is a boolean, allow only the values offered by the form
+		$enabled = in_array($_POST["enabled"] ?? '', ['true', 'false'], true) ? $_POST["enabled"] : 'true';
 		$description = $_POST["description"];
 	}
 
@@ -59,7 +63,13 @@ if (!empty($_POST) && empty($_POST["persistformvar"])) {
 
 	$msg = '';
 	if ($action == "update") {
-		$pin_number_uuid = $_POST["pin_number_uuid"];
+		//require a valid uuid, it is used to verify the record belongs to the domain and to save the record
+		$pin_number_uuid = is_uuid($_POST["pin_number_uuid"] ?? '') ? $_POST["pin_number_uuid"] : '';
+		if (empty($pin_number_uuid)) {
+			message::add($text['message-access_denied'] ?? 'Access denied', 'negative');
+			header('Location: pin_numbers.php');
+			exit;
+		}
 	}
 
 	//validate the token
@@ -98,6 +108,19 @@ if (!empty($_POST) && empty($_POST["persistformvar"])) {
 			}
 
 			if ($action == "update" && permission_exists('pin_number_edit')) {
+				//verify the record belongs to the domain
+					$sql = "select pin_number_uuid from v_pin_numbers ";
+					$sql .= "where domain_uuid = :domain_uuid ";
+					$sql .= "and pin_number_uuid = :pin_number_uuid ";
+					$parameters['domain_uuid'] = $domain_uuid;
+					$parameters['pin_number_uuid'] = $pin_number_uuid;
+					$row = $database->select($sql, $parameters, 'row');
+					if (empty($row)) {
+						message::add($text['message-access_denied'] ?? 'Access denied', 'negative');
+						header('Location: pin_numbers.php');
+						exit;
+					}
+					unset($sql, $parameters, $row);
 				//begin array
 					$array['pin_numbers'][0]['pin_number_uuid'] = $pin_number_uuid;
 				//set message

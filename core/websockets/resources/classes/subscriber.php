@@ -30,12 +30,14 @@ declare(strict_types=1);
 
 /**
  * Description of subscriber
+ *
  * @author Tim Fry <tim@fusionpbx.com>
  */
 class subscriber {
 
 	/**
 	 * The ID of the object given by PHP
+	 *
 	 * @var spl_object_id
 	 */
 	private $id;
@@ -51,114 +53,133 @@ class subscriber {
 	 * The resource is cast to an integer and then saved in order to match the
 	 * a resource to the original socket. This is primarily used in the equals
 	 * method to test for equality.
+	 *
 	 * @var int
 	 */
 	private $socket_id;
 
 	/**
 	 * Remote IP of the socket resource connection
+	 *
 	 * @var string
 	 */
 	private $remote_ip;
 
 	/**
 	 * Remote port of the socket resource connection
+	 *
 	 * @var int
 	 */
 	private $remote_port;
 
 	/**
 	 * Services the subscriber has subscribed to
+	 *
 	 * @var array
 	 */
 	private $services;
 
 	/**
 	 * Permissions array of the subscriber
+	 *
 	 * @var array
 	 */
 	private $permissions;
 
 	/**
 	 * Domain name the subscriber belongs to
+	 *
 	 * @var string|null
 	 */
 	private $domain_name;
 
 	/**
 	 * Domain UUID the subscriber belongs to
+	 *
 	 * @var string|null
 	 */
 	private $domain_uuid;
 
 	/**
 	 * Token hash used to validate this subscriber
+	 *
 	 * @var string|null
 	 */
 	private $token_hash;
 
 	/**
 	 * Token name used to validate this subscriber
+	 *
 	 * @var string|null
 	 */
 	private $token_name;
 
 	/**
 	 * Epoch time the token was issued
+	 *
 	 * @var int
 	 */
 	private $token_time;
 
 	/**
 	 * Time limit in seconds
+	 *
 	 * @var int
 	 */
 	private $token_limit;
 
 	/**
 	 * Whether the subscriber has a time limit set for their token or not
+	 *
 	 * @var bool True when there is a time limit. False if no time limit set.
 	 */
 	private $enable_token_time_limit;
 
 	/**
 	 * Whether the subscriber is able to broadcast messages as a service
+	 *
 	 * @var bool
 	 */
 	private $service;
 
 	/**
 	 * The name of the service class object to handle callbacks
+	 *
 	 * @var string|null
 	 */
 	private $service_class;
 
 	/**
 	 * If the subscriber is a service the service name used
+	 *
 	 * @var string|null
 	 */
 	private $service_name;
 
 	/**
 	 * The filter used to send web socket messages
+	 *
 	 * @var filter
 	 */
 	private $filter;
 
 	/**
 	 * Function or method name to call when sending information through the socket
+	 *
 	 * @var callable
 	 */
 	private $callback;
 
 	/**
 	 * Subscriptions to services
+	 *
 	 * @var array
 	 */
 	private $subscriptions;
 
 	/**
 	 * Whether or not this subscriber has been authenticated
+	 *
 	 * @var bool
 	 */
 	private $authenticated;
@@ -172,14 +193,26 @@ class subscriber {
 
 	/**
 	 * User information
+	 *
 	 * @var array
 	 */
 	private $user;
 
 	/**
+	 * The user_uuid of the logged in user that authenticated this subscriber.
+	 * Used by services to route a response to one specific user's connections.
+	 *
+	 * @var string
+	 */
+	private $user_uuid = '';
+
+	/**
 	 * Creates a subscriber object.
-	 * @param resource|stream $socket Connected socket
-	 * @param callable $frame_wrapper The callback used to wrap communication in a web socket frame. Sending NULL to the frame wrapper should send a disconnect.
+	 *
+	 * @param resource|stream $socket        Connected socket
+	 * @param callable        $frame_wrapper The callback used to wrap communication in a web socket frame. Sending
+	 *                                       NULL to the frame wrapper should send a disconnect.
+	 *
 	 * @throws \socket_exception Thrown when the passed socket is already closed
 	 * @throws \InvalidArgumentException Thrown when the $callback is not a valid callback
 	 */
@@ -193,9 +226,9 @@ class subscriber {
 		}
 
 		// set object identifiers
-		$this->id = md5(spl_object_hash($this)); // PHP unique object hash is similar to 000000000000000f0000000000000000 so we use md5
-		$this->socket = $socket;
-		$this->socket_id = (int) $socket;
+		$this->id        = md5(spl_object_hash($this)); // PHP unique object hash is similar to 000000000000000f0000000000000000 so we use md5
+		$this->socket    = $socket;
+		$this->socket_id = (int)$socket;
 
 		$this->domain_name = '';
 		$this->domain_uuid = '';
@@ -204,14 +237,15 @@ class subscriber {
 		[$this->remote_ip, $this->remote_port] = self::get_remote_information_from_socket($socket);
 
 		// set defaults
-		$this->authenticated = false;
-		$this->permissions = [];
-		$this->services = [];
+		$this->authenticated           = false;
+		$this->permissions             = [];
+		$this->services                = [];
 		$this->enable_token_time_limit = false;
-		$this->subscriptions = [];
-		$this->service = false;
-		$this->service_name = '';
-		$this->user = [];
+		$this->subscriptions           = [];
+		$this->service                 = false;
+		$this->service_name            = '';
+		$this->user                    = [];
+		$this->user_uuid               = '';
 
 		// Save the websocket frame wrapper used to communicate to this subscriber
 		$this->callback = $frame_wrapper;
@@ -222,6 +256,7 @@ class subscriber {
 
 	/**
 	 * Returns the user array information in this subscriber
+	 *
 	 * @return array
 	 */
 	public function get_user_array(): array {
@@ -229,18 +264,32 @@ class subscriber {
 	}
 
 	/**
-	 * Returns the user information from the provided key.
-	 * @param string $key
-	 * @return mixed
+	 * Returns the user_uuid of the logged in user that authenticated this subscriber.
+	 *
+	 * @return string Empty when the token was issued outside a web session.
+	 */
+	public function get_user_uuid(): string {
+		return (string) $this->user_uuid;
+	}
+
+	/**
+	 * Retrieves a user setting by its key.
+	 *
+	 * @param string $key           The name of the user setting to retrieve
+	 * @param mixed  $default_value The default value to return if the setting is not found (optional)
+	 *
+	 * @return mixed The value of the user setting, or the default value if it does not exist
 	 */
 	public function get_user_setting($key, $default_value = null) {
 		return $this->user[$key] ?? $default_value;
 	}
 
 	/**
-	 * Gets or sets the subscribed to services
-	 * @param array $services
-	 * @return $this|array
+	 * Checks if this subscriber is subscribed to the given services
+	 *
+	 * @param array $services Optional list of service names, e.g. [active.calls, inactive.calls]
+	 *
+	 * @return mixed This object or an array of subscribed service names
 	 */
 	public function subscribed_to($services = []) {
 		if (func_num_args() > 0) {
@@ -252,7 +301,9 @@ class subscriber {
 
 	/**
 	 * Gets or sets the service class name for this subscriber
-	 * @param string $service_class
+	 *
+	 * @param ?string $service_class
+	 *
 	 * @return $this|string
 	 */
 	public function service_class($service_class = null) {
@@ -265,7 +316,9 @@ class subscriber {
 
 	/**
 	 * Sets the filter used for this subscriber
+	 *
 	 * @param filter $filter
+	 *
 	 * @return $this
 	 */
 	public function set_filter(filter $filter) {
@@ -275,6 +328,7 @@ class subscriber {
 
 	/**
 	 * Returns the filter used for this subscriber
+	 *
 	 * @return filter
 	 */
 	public function get_filter() {
@@ -291,6 +345,7 @@ class subscriber {
 
 	/**
 	 * Disconnects the socket resource used for this subscriber
+	 *
 	 * @return bool true on success and false on failure
 	 */
 	public function disconnect(): bool {
@@ -305,9 +360,11 @@ class subscriber {
 	}
 
 	/**
-	 * Compares the current object with another object to see if they are exactly the same object
-	 * @param subscriber|resource $object_or_resource_or_id
-	 * @return bool
+	 * Checks if this subscriber is equal to the given object, resource or id.
+	 *
+	 * @param mixed $object_or_resource_or_id The object, resource or id to compare with
+	 *
+	 * @return bool True if the subscribers are equal, false otherwise
 	 */
 	public function equals($object_or_resource_or_id): bool {
 		// Compare by resource
@@ -329,7 +386,9 @@ class subscriber {
 
 	/**
 	 * Compares this object to another object or resource id.
-	 * @param type $object_or_resource
+	 *
+	 * @param      $object_or_resource The object or resource to compare
+	 *
 	 * @return bool True if this object is not equal to the other object or resource. False otherwise.
 	 * @see subscriber::equals()
 	 */
@@ -339,9 +398,10 @@ class subscriber {
 
 	/**
 	 * Allow accessing <b>copies</b> of the private values to ensure the object values are immutable.
-	 * @param string $name
-	 * @return mixed
-	 * @throws \InvalidArgumentException
+	 *
+	 * @param string $name The name of the attribute to be accessed
+	 *
+	 * @throws \InvalidArgumentException If the attribute does not exist or direct access is prohibited
 	 */
 	public function __get(string $name) {
 		switch ($name) {
@@ -364,6 +424,7 @@ class subscriber {
 	/**
 	 * Returns the current ID of this subscriber.
 	 * The ID is set in the constructor using the spl_object_id given by PHP
+	 *
 	 * @return string
 	 */
 	public function id(): string {
@@ -372,7 +433,9 @@ class subscriber {
 
 	/**
 	 * Checks if this subscriber has the permission given in $permission
-	 * @param string $permission
+	 *
+	 * @param string $permission The permission to check
+	 *
 	 * @return bool True when this subscriber has the permission and false otherwise
 	 */
 	public function has_permission(string $permission): bool {
@@ -385,6 +448,7 @@ class subscriber {
 
 	/**
 	 * Returns the array of permissions this subscriber has been assigned.
+	 *
 	 * @return array
 	 */
 	public function get_permissions(): array {
@@ -394,16 +458,59 @@ class subscriber {
 	/**
 	 * Returns the domain name used.
 	 * <p>Note:<br>
-	 * This value is not validated in the object and must be validated.</p>
+	 * This value is normalized by self::normalize_domain_name() so it is safe
+	 * to compare against a channel context or interpolate into an event socket
+	 * command. An empty string means the stored value is not a plain domain.</p>
+	 *
 	 * @return string
 	 */
 	public function get_domain_name(): string {
-		return $this->domain_name;
+		return self::normalize_domain_name($this->domain_name);
 	}
 
 	/**
-	 * Returns the current socket resource used to communicate with this subscriber
-	 * @return resource|stream Resource Id or stream used
+	 * Normalizes a domain name to a plain host/domain form.
+	 * <p>The subscriber's domain comes from the authenticated token and is
+	 * treated as trusted, but it still reaches FreeSWITCH event socket commands
+	 * and recording paths. Normalizing here keeps every consumer (domain scoped
+	 * lookups, filter construction, command interpolation) on one trusted value
+	 * instead of each guarding its own copy.</p>
+	 *
+	 * @param string $domain_name Raw domain name as stored on the subscriber.
+	 *
+	 * @return string The normalized domain name, or an empty string when the
+	 *                value is not a plain host/domain name.
+	 */
+	public static function normalize_domain_name(string $domain_name): string {
+		$domain_name = trim($domain_name);
+		if ($domain_name === '') {
+			return '';
+		}
+		// Drop a trailing port (example.com:5060) then reject anything left that
+		// is not a plain host/domain name. Characters such as { } ; & space and
+		// newline are the structural characters of event socket commands.
+		$domain_name = (string) preg_replace('/:\d+$/', '', $domain_name);
+		if (!preg_match('/^[0-9A-Za-z._-]+$/', $domain_name)) {
+			return '';
+		}
+		return $domain_name;
+	}
+
+	/**
+	 * Returns the domain UUID used.
+	 * <p>Note:<br>
+	 * This value is not validated in the object and must be validated.</p>
+	 *
+	 * @return string
+	 */
+	public function get_domain_uuid(): string {
+		return $this->domain_uuid;
+	}
+
+	/**
+	 * Returns the associated socket
+	 *
+	 * @return resource
 	 */
 	public function socket() {
 		return $this->socket;
@@ -411,6 +518,7 @@ class subscriber {
 
 	/**
 	 * Returns the socket ID that was cast to an integer when the object was created.
+	 *
 	 * @return int The socket ID cast as an integer.
 	 */
 	public function socket_id(): int {
@@ -419,7 +527,9 @@ class subscriber {
 
 	/**
 	 * Validates the given token against the loaded token in the this subscriber
+	 *
 	 * @param array $token Must be an associative array with name and hash as the keys.
+	 *
 	 * @return bool
 	 */
 	public function is_valid_token(array $token): bool {
@@ -436,8 +546,8 @@ class subscriber {
 			return false;
 		}
 
-		// validate the name and hash
-		$valid = ($token_name === $this->token_name && $token_hash === $this->token_hash);
+		// validate the name and hash using a timing safe comparison
+		$valid = (hash_equals((string) $this->token_name, (string) $token_name) && hash_equals((string) $this->token_hash, (string) $token_hash));
 
 		// Get the current epoch time
 		$server_time = time();
@@ -463,7 +573,9 @@ class subscriber {
 	 * Validates the given token array against the token previously saved in the file system. When the token is valid
 	 * the token will be saved in this object and the file removed. This method should not be called a second time
 	 * once a token has be authenticated.
+	 *
 	 * @param array $request_token
+	 *
 	 * @return bool
 	 */
 	public function authenticate_token(array $request_token): bool {
@@ -493,13 +605,13 @@ class subscriber {
 			$array = include($token_file);
 
 			// Assign to local variables to reflect local storage
-			$token_name = $array['token']['name'] ?? '';
-			$token_hash = $array['token']['hash'] ?? '';
-			$token_time = intval($array['token']['time'] ?? 0);
+			$token_name  = $array['token']['name'] ?? '';
+			$token_hash  = $array['token']['hash'] ?? '';
+			$token_time  = intval($array['token']['time'] ?? 0);
 			$token_limit = intval($array['token']['limit'] ?? 0);
 
-			// Compare the token given in the request with the one that was in local storage
-			$valid = $token_name === $request_token['name'] && $token_hash === $request_token['hash'];
+			// Compare the token given in the request with the one that was in local storage using a timing safe comparison
+			$valid = hash_equals((string) $token_name, (string) $request_token['name']) && hash_equals((string) $token_hash, (string) $request_token['hash']);
 
 			// If the token is supposed to have a time limit then check the token time
 			if ($token_limit > 0) {
@@ -511,11 +623,11 @@ class subscriber {
 			if ($valid) {
 
 				// Store the valid token information in this object
-				$this->token_name = $token_name;
-				$this->token_hash = $token_hash;
-				$this->token_time = $token_time;
+				$this->token_name              = $token_name;
+				$this->token_hash              = $token_hash;
+				$this->token_time              = $token_time;
 				$this->enable_token_time_limit = $token_limit > 0;
-				$this->token_limit = $token_limit * 60; // convert to seconds for time() comparison
+				$this->token_limit             = $token_limit * 60; // convert to seconds for time() comparison
 
 				// Add the domain
 				$this->domain_name = $array['domain']['name'] ?? '';
@@ -530,6 +642,9 @@ class subscriber {
 				// Add the user information when available
 				$this->user = $array['user'] ?? [];
 
+				// Store the user_uuid used to route per-user responses from services
+				$this->user_uuid = (string) ($array['user_uuid'] ?? ($this->user['user_uuid'] ?? ''));
+
 				// Add subscriptions for services
 				$services = $array['services'] ?? [];
 				foreach ($services as $service) {
@@ -541,7 +656,7 @@ class subscriber {
 					//
 					// Set the service information in the object
 					//
-					$this->service_name = "" . ($array['service_name'] ?? '');
+					$this->service_name  = "" . ($array['service_name'] ?? '');
 					$this->service_class = "" . ($array['service_class'] ?? '');
 
 					//
@@ -576,6 +691,7 @@ class subscriber {
 
 	/**
 	 * Returns whether or not this subscriber has been authenticated.
+	 *
 	 * @return bool
 	 */
 	public function is_authenticated(): bool {
@@ -584,7 +700,9 @@ class subscriber {
 
 	/**
 	 * Allows overriding the token authentication
+	 *
 	 * @param bool $authenticated
+	 *
 	 * @return self
 	 */
 	public function set_authenticated(bool $authenticated): self {
@@ -603,12 +721,14 @@ class subscriber {
 
 	/**
 	 * Sets the domain UUID and name
+	 *
 	 * @param string $uuid
 	 * @param string $name
+	 *
 	 * @return self
 	 * @throws invalid_uuid_exception
 	 * @depends is_uuid()
-	 * @see is_uuid()
+	 * @see     is_uuid()
 	 */
 	public function set_domain(string $uuid, string $name): self {
 		if (is_uuid($uuid)) {
@@ -622,6 +742,7 @@ class subscriber {
 
 	/**
 	 * Returns whether or not this subscriber is a service.
+	 *
 	 * @return bool True if this subscriber is a service and false if this subscriber is not a service.
 	 */
 	public function is_service(): bool {
@@ -630,6 +751,7 @@ class subscriber {
 
 	/**
 	 * Alias of service_name without the parameters
+	 *
 	 * @return string
 	 */
 	public function get_service_name(): string {
@@ -638,7 +760,9 @@ class subscriber {
 
 	/**
 	 * Get or set the service_name
+	 *
 	 * @param string|null $service_name
+	 *
 	 * @return string|$this
 	 */
 	public function service_name($service_name = null) { /* : string|self */
@@ -651,7 +775,9 @@ class subscriber {
 
 	/**
 	 * Returns whether or not the service name matches this subscriber
+	 *
 	 * @param string $service_name Name of the service
+	 *
 	 * @return bool True if this subscriber matches the provided service name. False if this subscriber does not
 	 * match or this subscriber is not a service.
 	 */
@@ -661,6 +787,7 @@ class subscriber {
 
 	/**
 	 * Returns true if the socket/stream is still open (not at EOF).
+	 *
 	 * @return bool Returns true if connected and false if the connection has closed
 	 */
 	public function is_connected(): bool {
@@ -669,6 +796,7 @@ class subscriber {
 
 	/**
 	 * Returns true if the subscriber is no longer connected
+	 *
 	 * @return bool Returns true if the subscriber is no longer connected
 	 */
 	public function is_not_connected(): bool {
@@ -677,7 +805,9 @@ class subscriber {
 
 	/**
 	 * Checks if this subscriber is subscribed to the given service name
+	 *
 	 * @param string $service_name The service name ie. active.calls
+	 *
 	 * @return bool
 	 * @see subscriber::subscribe
 	 */
@@ -687,7 +817,9 @@ class subscriber {
 
 	/**
 	 * Subscribe to a service by ensuring this subscriber has the appropriate permissions
+	 *
 	 * @param string $service_name
+	 *
 	 * @return self
 	 */
 	public function subscribe(string $service_name): self {
@@ -697,7 +829,9 @@ class subscriber {
 
 	/**
 	 * Sends a response to the subscriber using the provided callback web socket wrapper in the constructor
+	 *
 	 * @param string $json Valid JSON response to send to the connected client
+	 *
 	 * @throws subscriber_token_expired_exception Thrown when the time limit set in the token has expired
 	 */
 	public function send(string $json) {
@@ -711,7 +845,9 @@ class subscriber {
 
 	/**
 	 * Sends the given message through the websocket
+	 *
 	 * @param websocket_message $message
+	 *
 	 * @throws socket_disconnected_exception
 	 */
 	public function send_message(websocket_message $message) {
@@ -736,17 +872,21 @@ class subscriber {
 			throw new \socket_disconnected_exception($this->id);
 		}
 
-		$this->send((string) $message);
+		$this->send((string)$message);
 
 		return;
 	}
 
 	/**
 	 * The remote information is retrieved using the stream_socket_get_name function.
+	 *
 	 * @param resource $socket
-	 * @return array Returns a zero-based indexed array of first the IP address and then the port of the remote machine.
-	 * @see stream_socket_get_name();
-	 * @link https://php.net/stream_socket_get_name PHP documentation for underlying function used to return information.
+	 *
+	 * @return array Returns a zero-based indexed array of first the IP address and then the port of the remote
+	 *               machine.
+	 * @see  stream_socket_get_name();
+	 * @link https://php.net/stream_socket_get_name PHP documentation for underlying function used to return
+	 *       information.
 	 */
 	public static function get_remote_information_from_socket($socket): array {
 		return explode(':', stream_socket_get_name($socket, true), 2);
@@ -754,10 +894,13 @@ class subscriber {
 
 	/**
 	 * The remote information is retrieved using the stream_socket_get_name function.
+	 *
 	 * @param resource $socket
+	 *
 	 * @return string Returns the IP address of the remote machine or an empty string.
-	 * @see stream_socket_get_name();
-	 * @link https://php.net/stream_socket_get_name PHP documentation for underlying function used to return information.
+	 * @see  stream_socket_get_name();
+	 * @link https://php.net/stream_socket_get_name PHP documentation for underlying function used to return
+	 *       information.
 	 */
 	public static function get_remote_ip_from_socket($socket): string {
 		$array = explode(':', stream_socket_get_name($socket, true), 2);
@@ -766,10 +909,13 @@ class subscriber {
 
 	/**
 	 * The remote information is retrieved using the stream_socket_get_name function.
+	 *
 	 * @param resource $socket
+	 *
 	 * @return string Returns the port of the remote machine as a string or an empty string.
-	 * @see stream_socket_get_name();
-	 * @link https://php.net/stream_socket_get_name PHP documentation for underlying function used to return information.
+	 * @see  stream_socket_get_name();
+	 * @link https://php.net/stream_socket_get_name PHP documentation for underlying function used to return
+	 *       information.
 	 */
 	public static function get_remote_port_from_socket($socket): string {
 		$array = explode(':', stream_socket_get_name($socket, true), 2);
@@ -780,15 +926,23 @@ class subscriber {
 	 * Returns the name and path for the token.
 	 * Priority is given to the /dev/shm folder if it exists as this is much faster. If that is not available, then the
 	 * sys_get_temp_dir() function is called to get a storage location.
+	 *
 	 * @param string $token_name
+	 *
 	 * @return string
-	 * @see sys_get_temp_dir()
-	 * @link https://php.net/sys_get_temp_dir PHP Documentation for the function used to get the temporary storage location.
+	 * @see  sys_get_temp_dir()
+	 * @link https://php.net/sys_get_temp_dir PHP Documentation for the function used to get the temporary storage
+	 *       location.
 	 */
 	public static function get_token_file($token_name): string {
 		// Sanitize the token name to prevent path traversal / arbitrary file access.
 		// Legitimate token names are 64-char hex strings (token::create()), so [A-Za-z0-9_] is safe.
 		$token_name = preg_replace('/[^A-Za-z0-9_]/', '', (string) $token_name);
+		// Reject an empty name. Without this, every token name that sanitizes to nothing resolves to
+		// the same file which would allow a locally planted file to authenticate the connection.
+		if ($token_name === '') {
+			return '';
+		}
 		// Try to store in RAM first
 		if (is_dir('/dev/shm') && is_writable('/dev/shm')) {
 			$token_file = '/dev/shm/' . $token_name . '.php';
@@ -825,6 +979,11 @@ class subscriber {
 		$array['user'] = $_SESSION['user'] ?? [];
 
 		//
+		// Store the user_uuid so services can route a response to this user's connections only
+		//
+		$array['user_uuid'] = $_SESSION['user']['user_uuid'] ?? '';
+
+		//
 		// Store additional options
 		//
 		$array['options'] = $options;
@@ -843,7 +1002,7 @@ class subscriber {
 		//
 		// Store the epoch time and time limit
 		//
-		$array['token']['time'] = "" . time();
+		$array['token']['time']  = "" . time();
 		$array['token']['limit'] = $time_limit_in_minutes;
 
 		//
@@ -865,10 +1024,16 @@ class subscriber {
 		// The include can be used as a function: "$array = include($token_file);"
 		//
 		file_put_contents($token_file, $file_contents);
+
+		//
+		// The token grants access to the web socket service so restrict the file to the owner only.
+		//
+		@chmod($token_file, 0600);
 	}
 
 	/**
 	 * Checks the token time stored in this subscriber
+	 *
 	 * @return bool True if the token has expired. False if the token is still valid
 	 */
 	public function token_time_exceeded(): bool {

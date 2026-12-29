@@ -213,6 +213,9 @@ function do_file_permissions($text, settings $settings) {
 		//update the auto_loader cache permissions file
 		$directories[] = sys_get_temp_dir() . '/' . auto_loader::CLASSES_FILE;
 
+		// The web server user is www-data on Linux but www on BSD systems
+		$web_user = stristr(PHP_OS, 'BSD') ? 'www' : 'www-data';
+
 		//execute chown command for each directory
 		foreach ($directories as $dir) {
 			//skip empty directories
@@ -224,10 +227,13 @@ function do_file_permissions($text, settings $settings) {
 			}
 
 			//notify user
-			echo "chown -R www-data:www-data $dir\n";
+			echo "chown -R $web_user:$web_user $dir\n";
 
 			//execute
-			exec("chown -R www-data:www-data " . escapeshellarg($dir));
+			exec("chown -R $web_user:$web_user " . escapeshellarg($dir), $chown_output, $chown_return);
+			if ($chown_return !== 0) {
+				echo "WARNING: failed to change ownership of $dir (chown exit code $chown_return)\n";
+			}
 		}
 	}
 	else {
@@ -428,13 +434,16 @@ function do_upgrade_services($text, settings $settings) {
     } else {
 		$search_file_name = 'debian';
     }
-	
+
 	$core_files = glob(dirname(__DIR__, 2) . "/core/*/resources/service/" . $search_file_name . ".service");
     $app_files = glob(dirname(__DIR__, 2) . "/app/*/resources/service/" . $search_file_name . ".service");
 	$service_files = array_merge($core_files, $app_files);
 	foreach($service_files as $file) {
 		$service_name = get_service_name($file);
+		$service_name = preg_replace('/[^a-zA-Z0-9_-]/', '', $service_name);
+
 		echo " ".$service_name."\n";
+
 		system("cp " . escapeshellarg($file) . " /etc/systemd/system/" . escapeshellarg($service_name) . ".service");
 		system("systemctl daemon-reload");
 		system("systemctl enable --now " . escapeshellarg($service_name));
@@ -570,6 +579,9 @@ function load_config_php() {
 	$conf .= "temp.dir = /tmp\n";
 	$conf .= "php.dir = " . PHP_BINDIR . "\n";
 	$conf .= "php.bin = php\n";
+	$conf .= "\n";
+	$conf .= "#security settings\n";
+	$conf .= "security.header.content_security_policy.frame_ancestors =\n";
 	$conf .= "\n";
 	$conf .= "#session settings\n";
 	$conf .= "session.cookie_httponly = true\n";

@@ -34,45 +34,30 @@ class ws_client {
 
 		// If this is the response to a pending request
 		if (rid && this._pending.has(rid)) {
-			// Destructure with defaults in case they're missing
-			const {
-				service_name,
-				service,
-				topic = '',
-				status_string,
-				status,
-				status_code,
-				code,
-				payload = {}
-			} = message;
-			const response_service = service_name ?? service ?? '';
-			const response_status = status_string ?? status ?? 'ok';
-			const response_code = Number(status_code ?? code ?? 200);
+			const service = message.service_name ?? message.service;
+			const topic = message.topic ?? '';
+			const status = message.status_string ?? message.status ?? 'ok';
+			const status_normalized = String(status).toLowerCase();
+			const code_raw = message.status_code ?? message.code ?? 200;
+			const code = Number.isFinite(Number(code_raw)) ? Number(code_raw) : parseInt(String(code_raw), 10);
+			const payload = message.payload ?? {};
+
+			// active.calls can return multiple rows for one request_id; the first row
+			// reaches this branch and would otherwise be dropped from UI rendering.
+			if (service === 'active.calls' && payload && typeof payload === 'object' && payload.event_name) {
+				this._dispatchEvent(service, payload);
+			}
 
 			const {resolve, reject} = this._pending.get(rid);
 			this._pending.delete(rid);
 
-			const status_normalized = String(response_status).toLowerCase();
 			const ok_by_status = status_normalized === 'ok' || status_normalized.startsWith('ok') || status_normalized.includes('success');
-			const ok_by_code = Number.isFinite(response_code) && response_code >= 200 && response_code < 300;
+			const ok_by_code = !Number.isNaN(code) && code >= 200 && code < 300;
 			if (ok_by_status || ok_by_code) {
-				resolve({service: response_service, topic, payload, code: response_code, message});
-
-				// Some services stream event payloads while also echoing the request_id.
-				// Dispatch to event handlers so the first streamed event is not swallowed.
-				if (topic && this._eventHandlers.has(topic)) {
-					let event_payload = payload;
-					if (payload !== null && typeof payload === 'object' && !Array.isArray(payload)) {
-						event_payload = {
-							...payload,
-							__from_request: true
-						};
-					}
-					this._dispatchEvent(response_service, event_payload);
-				}
+				resolve({service, topic, payload, code, message});
 			} else {
-				const err = new Error(message || `Error ${response_code}`);
-				err.code = response_code;
+				const err = new Error(message.message || `Error ${code}`);
+				err.code = code;
 				reject(err);
 			}
 

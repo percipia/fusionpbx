@@ -2,7 +2,7 @@
 //includes files
 	require_once dirname(__DIR__, 2) . "/resources/require.php";
 
-$font_loader_version = ($_GET['v'] != '') ? $_GET['v'] : 1;
+$font_loader_version = (is_string($_GET['v'] ?? null) && preg_match('/^[0-9.]+$/D', $_GET['v'])) ? $_GET['v'] : '1';
 
 header("Content-type: text/javascript; charset: UTF-8");
 
@@ -12,7 +12,7 @@ header("Content-type: text/javascript; charset: UTF-8");
 			if (is_array($_SESSION['theme']) && sizeof($_SESSION['theme']) > 0) {
 				foreach ($_SESSION['theme'] as $subcategory => $type) {
 					if (substr_count($subcategory, '_font') > 0) {
-						$font_string = $type['text'];
+						$font_string = $type['text'] ?? '';
 						if ($font_string != '') {
 							if (substr_count($font_string, ',') > 0) {
 								$tmp_array = explode(',', $font_string);
@@ -58,12 +58,12 @@ header("Content-type: text/javascript; charset: UTF-8");
 					?>
 					WebFontConfig = {
 						google: {
-							families: ['<?php echo implode("','", $fonts); ?>']
+							families: <?php echo json_encode(array_values($fonts), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT); ?>
 						}
 					};
 					(function(d) {
 						var wf = d.createElement('script'), s = d.scripts[0];
-						wf.src = '//ajax.googleapis.com/ajax/libs/webfont/<?php echo $font_loader_version; ?>/webfont.js';
+						wf.src = 'https://ajax.googleapis.com/ajax/libs/webfont/<?php echo $font_loader_version; ?>/webfont.js';
 						s.parentNode.insertBefore(wf, s);
 					})(document);
 					<?php
@@ -72,7 +72,7 @@ header("Content-type: text/javascript; charset: UTF-8");
 					?>
 					WebFont.load({
 						google: {
-							families: ['<?php echo implode("','", $fonts); ?>']
+							families: <?php echo json_encode(array_values($fonts), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT); ?>
 						}
 					});
 					<?php
